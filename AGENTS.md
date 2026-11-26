@@ -3,6 +3,18 @@
 > [!IMPORTANT]
 > Update this file after making nontrivial changes.
 
+## Local additions (fork)
+
+`plugin/modules/writer/tools/numbering.py` adds `text_numbering` (apply/remove/get
+list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
+`NumberingStartValue`, `ParaIsNumberingRestart`); `tools/paragraph.py` adds
+`text_paragraph` (combined Indents & Spacing in mm, alias `text_indent`). Shared
+UNO helpers moved to `plugin/modules/writer/paragraph_support.py`. Tests:
+`tests/test_numbering_tools.py`. Both tools are auto-discovered; no registry
+edit needed. No inch units anywhere. Planned/missing features are tracked in
+`docs/future-features.md` (table borders/padding, list label gap, one-step
+manual-number conversion, table-cell targeting, npx/stdio bridge).
+
 ## Project
 
 **Nelson MCP** — LibreOffice extension (Python/UNO) exposing document tools via MCP server.
