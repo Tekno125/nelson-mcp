@@ -1,77 +1,139 @@
-# Fitur mendatang (fork Tekno125/nelson-mcp)
+# Catatan pengembangan fork Tekno125/nelson-mcp
 
-Catatan fitur yang belum ada di Nelson saat ini. Semua harus diimplementasikan
-melalui UNO/tool MCP — **jangan menyunting XML `.docx`/`.odt` langsung**.
+Dokumen ini mencatat dua hal: ringkasan pekerjaan yang sudah dilakukan pada
+dokumen contoh, dan daftar fitur yang belum tersedia di Nelson beserta rencana
+implementasinya. Semua perubahan harus dilakukan memakai tool MCP/UNO.
+**Dilarang menyunting berkas `.docx`/`.odt` secara langsung.**
 
-## 1. `table_border` — garis dan padding sel tabel
+## 1. Ringkasan pekerjaan yang sudah dilakukan
 
-**STATUS: tidak ada tool.** `table_set` hanya mengatur lebar, alignment, lebar
-kolom, header berulang, dan `bg_color`. `style_set` juga tidak memiliki properti
-border/padding untuk `CellStyles`.
+- Nomor soal pilihan ganda dan esai disatukan menjadi **1–30** tanpa mengubah
+  urutan soal. Soal 1–25 adalah pilihan ganda, soal 26–30 adalah esai.
+- Semua nomor soal diubah menjadi **numbering otomatis** Writer
+  (`Numbering 123`/`WWNum1`), bukan teks ketikan.
+- Pilihan jawaban A–E diubah menjadi **numbering huruf otomatis**
+  (`Numbering ABC`), menggantikan teks "A. ", "B. ", dan seterusnya.
+- Indentasi dijadikan acuan dari soal nomor 1: batas teks 7,51 mm dan first line
+  −7,51 mm. Label nomor soal berada di 0 mm, teks soal mulai di 7,51 mm;
+  label pilihan jawaban disejajarkan dengan teks soal, teks pilihan lebih
+  masuk ke dalam.
+- Spasi sebelum dan sesudah butir daftar dihapus (0 mm), lalu spasi sebelum
+  setiap soal pilihan ganda dikembalikan menjadi **0,49 cm**.
+- Tool baru di fork: `text_numbering` dan `text_paragraph` (menggantikan
+  `text_indent`). Helper UNO bersama ada di `paragraph_support.py`.
 
-Usulan:
+## 2. Fitur yang belum ada dan akan dibuat
+
+### 2.1 `table_border` — garis tepi dan bantalan sel tabel
+
+**Status:** belum ada tool. `table_set` hanya mengatur lebar tabel, perataan,
+lebar kolom, pengulangan baris judul, dan warna latar. `style_set` juga belum
+memiliki properti garis tepi atau bantalan untuk `CellStyles`.
+
+Usulan bentuk tool:
+
 ```
 table_border
 ├─ table_name / locator
-├─ sides: [top, bottom, left, right, inner_horizontal, inner_vertical]
-├─ width_mm, color (#RRGGBB), line_style
-└─ padding_mm: {top, bottom, left, right}   // target 0,2 cm dari permintaan
-```
-Implementasi UNO: properti tabel `TableBorder2` (strukt `BorderLine2`) dan
-`TopBorderDistance`, `BottomBorderDistance`, `LeftBorderDistance`,
-`RightBorderDistance` pada sel/table. Perlu diuji lewat `make smoke`, bukan
-dengan memodifikasi `word/document.xml`.
-
-## 2. `text_numbering.label_gap` — jarak nomor ke teks list
-
-Saat ini jarak label–teks hanya bisa didekati dengan mengatur `indent.before_text`
-dan `indent.first_line` lewat `text_paragraph` (contoh: teks 12 mm, first line
-−4,49 mm → label di 7,51 mm).
-
-Usulan parameter baru pada `text_numbering`:
-```
-label_gap_mm       // jarak label ke teks
-aligned_at_mm      // posisi label dari margin
-indent_at_mm       // posisi teks
-label_followed_by: tab | space | nothing
-```
-Implementasi UNO: level `NumberingRules` → `LabelFollowedBy`,
-`ListtabStopPosition`, `FirstLineIndent`, `IndentAt`, `SymbolTextDistance`,
-`PositionAndSpaceMode`. Hindari fallback ke edit XML.
-
-## 3. Konversi angka manual → numbering otomatis (satu langkah)
-
-Saat ini butuh dua langkah: `text_replace` regex `^\d+\. ` → `""`,
-lalu `text_numbering` dengan style/start. Usulkan tool:
-```
-text_numbering_convert
-├─ paragraphs / locator
-├─ pattern: "^[0-9]+\\.\\s"
-├─ style, start, level
-└─ hapus literal angka + pasang numbering dalam satu transaksi/undo
+├─ sisi: [atas, bawah, kiri, kanan, dalam_horizontal, dalam_vertikal]
+├─ lebar_mm, warna (#RRGGBB), gaya_garis
+└─ bantalan_mm: {atas, bawah, kiri, kanan}   // target 0,2 cm
 ```
 
-## 4. `text_paragraph` untuk sel tabel
+Implementasi UNO: properti tabel `TableBorder2` (struktur `BorderLine2`) serta
+`TopBorderDistance`, `BottomBorderDistance`, `LeftBorderDistance`, dan
+`RightBorderDistance` pada tabel/sel. Pengujian memakai `make smoke`, bukan
+dengan mengubah `word/document.xml`.
 
-`text_paragraph` saat ini hanya menerima indeks paragraf body; paragraf di dalam
-sel tabel tidak bisa diakses lewat `paragraph_index`. Usulan dukungan locator
-`table_cell:Table2.A2` atau parameter `table` + `cell`.
+### 2.2 Position pada numbering — pengaturan posisi label dan teks daftar
 
-## 5. Bridge npx / stdio untuk Nelson
+Menggantikan rencana `label_gap` yang lebih sempit. Sasaran adalah seluruh
+halaman **Bullets and Numbering → Position** pada Writer:
 
-Nelson adalah server HTTP/SSE di dalam LibreOffice (`/mcp`, `/sse`, port 8766),
-bukan server stdio, sehingga tidak bisa dijalankan dengan `npx nelson-mcp`.
-Workaround sementara: `npx -y mcp-remote http://localhost:8766/sse`.
-Usulan: paket npm resmi yang membungkus bridge stdio→HTTP atau mode
-`--stdio` pada launcher, tanpa mengubah arsitektur UNO di dalam LO.
+```
+Level              1–10        → level UNO 0–9 (dialog dikurangi 1)
+Aligned at         0,64 cm     → aligned_at_mm
+Alignment          Start       → alignment: start | center | end
+Followed by        Tab stop    → followed_by: tab | space | nothing | newline
+Tab stop at        1,27 cm     → tab_stop_at_mm
+Indent at          1,27 cm     → indent_at_mm
+```
 
-## 6. Eksposur style properti tambahan
+Usulan: tambahkan grup `position` ke `text_numbering` (atau tool khusus
+`numbering_position`) yang mengubah level `NumberingRules` tanpa mengganti
+gaya numbering.
 
-Perluas `style_props.py` (dan schema `style_set`) untuk:
-- border/padding sel (`CellStyles`),
-- indent paragraf tingkat style (`ParaLeftMargin`, `ParaFirstLineIndent`),
+Implementasi UNO: `PositionAndSpaceMode = LABEL_ALIGNMENT (1)`,
+`FirstLineIndent` (selisih label terhadap teks), `IndentAt`,
+`ListtabStopPosition`, `LabelFollowedBy` (LISTTAB=0, SPACE=1, NOTHING=2,
+NEWLINE=3), dan `Adjust` dari `HoriOrientation`. Jangan memakai suntingan XML
+sebagai jalan pintas.
+
+**Catatan:** mengubah level numbering **sudah tersedia** lewat parameter
+`level` pada `text_numbering` (0–9, sesuai level 1–10 di dialog). Tidak perlu
+tool baru untuk itu.
+
+### 2.3 Titik tab (tab stop) — perataan tanpa tabel tak terlihat
+
+Saat pengguna mengetik karakter Tab, kursor harus melompat ke titik tab sehingga
+beberapa baris bisa ditulis sejajar tanpa membuat tabel tak terlihat.
+
+Usulan tool `text_tab_stops`:
+
+```
+text_tab_stops
+├─ action: set | add | remove | get
+├─ paragraph_index / paragraph_indices / locator
+└─ tabs: [
+     {
+       position_mm,
+       align: left | center | right | decimal,
+       fill_char: "." | "-" | "_" | <karakter kustom>,
+       decimal_char: "," | "." | <karakter kustom>
+     }
+   ]
+```
+
+Empat jenis tab sesuai Writer: **kiri, tengah, kanan, desimal**. Karakter
+pengisi bisa titik, garis, garis bawah, atau karakter kustom.
+
+Implementasi UNO: properti paragraf `ParaTabStops`, berisi seq struct
+`com.sun.star.style.TabStop` dengan field `Position` (1/100 mm), `Alignment`
+(dari enum `TabAlign`: LEFT, CENTER, RIGHT, DECIMAL), `DecimalChar`, dan
+`FillChar`. Menyisipkan karakter Tab itu sendiri sudah bisa lewat tool teks
+dengan `\t`, jadi tidak perlu tool terpisah untuk penyisipan.
+
+### 2.4 Konversi angka ketikan ke numbering otomatis dalam satu langkah
+
+Saat ini perlu dua langkah: `text_replace` dengan regex `^\d+\. ` → `""`,
+kemudian `text_numbering` dengan gaya dan nomor awal. Usulkan satu tool:
+
+```
+text_numbering_konversi
+├─ paragraph_indices / locator
+├─ pola: "^[0-9]+\\.\\s"
+├─ gaya, nomor_awal, level
+└─ menghapus angka ketikan dan memasang numbering dalam satu transaksi undo
+```
+
+### 2.5 `text_paragraph` untuk sel tabel
+
+`text_paragraph` saat ini hanya menerima indeks paragraf tubuh dokumen.
+Paragraf di dalam sel tabel belum bisa diakses lewat `paragraph_index`.
+Usulkan dukungan locator seperti `table_cell:Table2.A2` atau parameter
+`table` dan `cell`.
+
+### 2.6 Properti gaya tambahan
+
+Perluas `style_props.py` dan skema `style_set` untuk:
+
+- garis tepi dan bantalan sel (`CellStyles`),
+- indentasi paragraf pada tingkat gaya (`ParaLeftMargin`,
+  `ParaFirstLineIndent`),
 - `ParaContextMargin` dan `ParaRegisterModeActive`.
 
-Semua perubahan di atas harus mengikuti alur: tool baru di `tools/` → tes
-pure-Python di `tests/` → `python scripts/generate_manifest.py` →
-`python scripts/build_oxt.py` → deploy `.oxt` → restart LibreOffice.
+## 3. Alur kerja wajib
+
+Setiap fitur baru: tool baru di `tools/` → tes Python murni di `tests/` →
+`python scripts/generate_manifest.py` → `python scripts/build_oxt.py` →
+pasang `.oxt` → restart LibreOffice → uji ulang lewat MCP.
