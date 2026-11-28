@@ -26,11 +26,13 @@ implementasinya. Semua perubahan harus dilakukan memakai tool MCP/UNO.
 
 ### 2.1 `table_border` — garis tepi dan bantalan sel tabel
 
-**Status:** belum ada tool. `table_set` hanya mengatur lebar tabel, perataan,
-lebar kolom, pengulangan baris judul, dan warna latar. `style_set` juga belum
-memiliki properti garis tepi atau bantalan untuk `CellStyles`.
+**Status: sudah diimplementasikan** di
+`plugin/modules/writer/tools/table_border.py`. `table_set` sebelumnya hanya
+mengatur lebar tabel, perataan, lebar kolom, pengulangan baris judul, dan warna
+latar; `style_set` juga belum memiliki properti garis tepi atau bantalan untuk
+`CellStyles`.
 
-Usulan bentuk tool:
+Bentuk tool:
 
 ```
 table_border
@@ -131,6 +133,75 @@ Perluas `style_props.py` dan skema `style_set` untuk:
 - indentasi paragraf pada tingkat gaya (`ParaLeftMargin`,
   `ParaFirstLineIndent`),
 - `ParaContextMargin` dan `ParaRegisterModeActive`.
+
+### 2.7 Optimize Size pada tabel
+
+Menu **Optimize Size** di toolbar Writer Table berisi empat perintah:
+
+| Perintah | Status di Nelson |
+|---|---|
+| Distribute Columns Evenly | **Ada** lewat `table_set(equal_columns=true)` |
+| Optimal Column Width | **Belum ada** |
+| Optimal Row Height | **Belum ada** |
+| Distribute Rows Evenly | **Belum ada** |
+
+Usulan tool `table_size`:
+
+```
+table_size
+├─ table_name
+└─ action: optimal_columns | optimal_rows | even_columns | even_rows
+```
+
+Implementasi UNO: properti kolom `OptimalWidth = True`, properti baris
+`OptimalHeight = True`, dan penyesuaian `Height` tiap baris untuk pemerataan.
+Jangan menyunting XML tabel secara langsung.
+
+### 2.8 Alignment vertikal sel tabel
+
+Alignment horizontal tabel sudah ada di `table_set` (`left | center | right |
+full`), tetapi alignment vertikal per sel — **atas / tengah / bawah** — belum
+ada.
+
+Usulan: tambahkan `table_align` atau perluas `table_set` dengan parameter
+`vertical: top | center | bottom`, diterapkan ke semua sel.
+
+Implementasi UNO: properti sel `VertOrient` dengan konstanta
+`TOP=1`, `CENTER=2`, `BOTTOM=3` dari `com.sun.star.text.VertOrientation`.
+
+### 2.9 Merge dan split sel tabel
+
+**Status: belum ada tool.** `table_structure` hanya menambah/menghapus baris
+atau kolom.
+
+Usulan tool `table_cells`:
+
+```
+table_cells
+├─ table_name
+├─ action: merge | split
+├─ cells: ["A1", "B1"] atau range: "A1:B2"
+├─ count: jumlah pecahan untuk split (default: 2)
+└─ direction: horizontal | vertical
+```
+
+Pembagian tanggung jawab: Writer/UNO menangani perubahan struktur dan nama sel
+turunan lewat `XTextTableCursor.mergeRange()` dan `splitRange(nCount,
+bHorizontal)`. Kode kita memilih dan memvalidasi rentang (harus rectangular),
+mengulang per tabel bila beberapa tabel terlibat, lalu mengembalikan nama sel
+hasil. Opsi **Into equal proportions** pada dialog tidak tersedia langsung di
+`splitRange`; perlu diuji atau diterapkan lewat penyesuaian lebar/tinggi setelah
+split.
+
+### 2.10 Posisi sisipan baris dan kolom
+
+`table_structure` sudah mendukung `count` (default 1), `axis: rows|columns`, dan
+`at_index` (sisip **sebelum** indeks; tanpa `at_index` = di akhir). Namun belum
+ada istilah **above / below / before / after** seperti di toolbar Writer.
+
+Usulan: tambahkan parameter `position: above | below | before | after` yang
+dipakai bersama `at_index` atau nama sel, lalu diterjemahkan ke indeks sisipan
+UNO. `above/below` dipakai untuk baris, `before/after` untuk kolom.
 
 ## 3. Alur kerja wajib
 
