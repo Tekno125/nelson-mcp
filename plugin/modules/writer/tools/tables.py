@@ -320,13 +320,25 @@ class DeleteTable(ToolBase):
             return {"status": "error", "message": "Table '%s' not found." % table_name}
 
         table = tables_sup.getByName(table_name)
+        texts = []
         try:
-            anchor = table.getAnchor()
-            text = anchor.getText()
-            text.removeTextContent(table)
-            return {"status": "ok", "deleted": table_name}
-        except Exception as e:
-            return {"status": "error", "error": str(e)}
+            anchor_text = table.getAnchor().getText()
+            if anchor_text is not None:
+                texts.append(anchor_text)
+        except Exception:
+            pass
+        # A Writer table anchor often has no XText (getText() returns None).
+        # The body text is always a valid owner for a text table.
+        texts.append(doc.getText())
+        errors = []
+        for text in texts:
+            try:
+                text.removeTextContent(table)
+                return {"status": "ok", "deleted": table_name}
+            except Exception as e:
+                errors.append(str(e))
+        return {"status": "error", "error": "; ".join(errors) or
+                "Could not remove table '%s'." % table_name}
 
 
 # ------------------------------------------------------------------

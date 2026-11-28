@@ -1,8 +1,8 @@
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     INDENT_FIELDS, SPACING_FIELDS, TARGET_PARAMETERS, flag_fields,
-    get_paragraph, length_fields, line_spacing_change, read_paragraph,
-    target_indices)
+    get_paragraph, is_paragraph, length_fields, line_spacing_change,
+    read_paragraph, target_indices)
 
 
 class TextParagraph(ToolBase):
@@ -75,7 +75,10 @@ class TextParagraph(ToolBase):
 
     def execute(self, ctx, **kwargs):
         action = kwargs.get("action", "apply")
-        indices = target_indices(kwargs, ctx)
+        try:
+            indices = target_indices(kwargs, ctx)
+        except ValueError as e:
+            return {"status": "error", "message": str(e), "retryable": False}
         if not indices:
             return {"status": "error",
                     "message": "Provide locator, paragraph_index or "
@@ -100,6 +103,10 @@ class TextParagraph(ToolBase):
             if paragraph is None:
                 return {"status": "error",
                         "message": "Paragraph %d not found." % index}
+            if not is_paragraph(paragraph):
+                return {"status": "error", "retryable": False,
+                        "message": "Locator points to a non-paragraph object "
+                                   "at index %d." % index}
             before = read_paragraph(paragraph)
             changes = []
             try:

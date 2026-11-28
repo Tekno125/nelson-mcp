@@ -12,15 +12,22 @@ _LINE_STYLES = {
     "dash_dot_dot": 17,
 }
 
+# (TableBorder2 line field, validity flag, cell property candidates).
+# Writer cells expose BorderLine properties (TopBorder, ...), not
+# TableBorder2's BorderLine2 properties; keep both for reading.
 _SIDES = {
-    "top": ("TopLine", "IsTopLineValid", "TopBorder2"),
-    "bottom": ("BottomLine", "IsBottomLineValid", "BottomBorder2"),
-    "left": ("LeftLine", "IsLeftLineValid", "LeftBorder2"),
-    "right": ("RightLine", "IsRightLineValid", "RightBorder2"),
+    "top": ("TopLine", "IsTopLineValid", ("TopBorder2", "TopBorder")),
+    "bottom": ("BottomLine", "IsBottomLineValid",
+               ("BottomBorder2", "BottomBorder")),
+    "left": ("LeftLine", "IsLeftLineValid", ("LeftBorder2", "LeftBorder")),
+    "right": ("RightLine", "IsRightLineValid",
+              ("RightBorder2", "RightBorder")),
     "horizontal": ("HorizontalLine", "IsHorizontalLineValid",
-                   "HorizontalBorder2"),
-    "vertical": ("VerticalLine", "IsVerticalLineValid", "VerticalBorder2"),
+                   ("HorizontalBorder2", "HorizontalBorder")),
+    "vertical": ("VerticalLine", "IsVerticalLineValid",
+                 ("VerticalBorder2", "VerticalBorder")),
 }
+_REVERSE_LINE_STYLES = {value: key for key, value in _LINE_STYLES.items()}
 
 _PADDING = {
     "top": "TopBorderDistance",
@@ -31,7 +38,18 @@ _PADDING = {
 
 
 def mm_to_hmm(value):
-    return int(round(float(value) * 100))
+    value = float(value)
+    if value < 0:
+        raise ValueError("lengths in mm cannot be negative.")
+    return int(round(value * 100))
+
+
+def border_color(value):
+    color = _parse_color(value)
+    if color is None:
+        raise ValueError(
+            "color must be '#RRGGBB' or a known colour name.")
+    return color
 
 
 def parse_line_style(name):
@@ -58,6 +76,39 @@ def build_line(width_mm, color, line_style, factory):
     line.LineDistance = 0
     line.LineWidth = width
     return line
+
+
+def build_legacy_line(width_mm, color, factory):
+    """Cell-level BorderLine (no LineStyle/LineWidth fields)."""
+    line = factory("com.sun.star.table.BorderLine")
+    line.Color = color or 0
+    width = mm_to_hmm(width_mm)
+    line.InnerLineWidth = 0
+    line.OuterLineWidth = width
+    line.LineDistance = 0
+    return line
+
+
+def _line_info(line):
+    if line is None:
+        return None
+    width = getattr(line, "LineWidth", 0) or 0
+    if not width:
+        width = (getattr(line, "OuterLineWidth", 0) or 0) + (
+            getattr(line, "InnerLineWidth", 0) or 0)
+    style = getattr(line, "LineStyle", None)
+    if style is None:
+        style = "none" if width <= 0 else "solid"
+    else:
+        try:
+            style = _REVERSE_LINE_STYLES.get(int(style), str(style))
+        except (TypeError, ValueError):
+            pass
+    return {
+        "color": getattr(line, "Color", None),
+        "width_mm": round(width / 100.0, 1),
+        "line_style": style,
+    }
 
 
 def build_border(sides, line, factory):
@@ -100,24 +151,43 @@ def _cells(table):
 
 def _read_cell(cell):
     state = {"border": {}, "padding": {}}
-    for side, (_, _, prop) in _SIDES.items():
+    info = cell.getPropertySetInfo()
+    for side, (_, _, props) in _SIDES.items():
         if side not in ("top", "bottom", "left", "right"):
             continue
-        try:
-            line = cell.getPropertyValue(prop)
-            state["border"][side] = {
-                "color": getattr(line, "Color", None),
-                "width_mm": getattr(line, "LineWidth", 0) / 100.0,
-                "line_style": getattr(line, "LineStyle", None),
-            }
-        except Exception:
-            state["border"][side] = None
+        state["border"][side] = None
+        for prop in props:
+            if not info.hasPropertyByName(prop):
+                continue
+            try:
+                state["border"][side] = _line_info(
+                    cell.getPropertyValue(prop))
+                break
+            except Exception:
+                continue
     for side, prop in _PADDING.items():
         try:
-            state["padding"][side] = cell.getPropertyValue(prop) / 100.0
+            state["padding"][side] = round(
+                cell.getPropertyValue(prop) / 100.0, 1)
         except Exception:
             state["padding"][side] = None
     return state
+
+
+def _read_table_border(table):
+    """Read the table-level TableBorder2 (the source of truth for apply)."""
+    result = {}
+    try:
+        info = table.getPropertySetInfo()
+        if not info.hasPropertyByName("TableBorder2"):
+            return result
+        border = table.getPropertyValue("TableBorder2")
+        for side, (name, flag, _) in _SIDES.items():
+            if getattr(border, flag, False):
+                result[side] = _line_info(getattr(border, name, None))
+    except Exception:
+        pass
+    return result
 
 
 class TableBorder(ToolBase):
@@ -127,8 +197,10 @@ class TableBorder(ToolBase):
         "Set borders and cell padding on a Writer table. action 'apply' sets "
         "the selected sides (top, bottom, left, right, horizontal, vertical) "
         "with width_mm, color and line_style; padding_mm sets all four cell "
-        "sides, or use the padding object for per-side values. action 'get' "
-        "reads the first cell's current border and padding."
+        "sides, or use the padding object for per-side values. Border arguments "
+        "(sides, width_mm, color, line_style) are optional: padding alone "
+        "leaves the border untouched. action 'get' reads the first cell's "
+        "current border and padding."
     )
     parameters = {
         "type": "object",
@@ -189,31 +261,46 @@ class TableBorder(ToolBase):
                 return {"status": "error",
                         "message": "Table '%s' has no cells." % table_name}
             return {"status": "ok", "table_name": table_name,
-                    "first_cell": _read_cell(cell)}
+                    "first_cell": _read_cell(cell),
+                    "table_border": _read_table_border(table)}
 
-        sides = kwargs.get("sides") or list(_SIDES)
+        apply_border = any(key in kwargs for key in
+                           ("sides", "width_mm", "color", "line_style"))
+        sides = list(kwargs.get("sides", [])) if "sides" in kwargs \
+            else list(_SIDES)
+        line = border = None
         try:
-            line = build_line(kwargs.get("width_mm", 0.5),
-                              _parse_color(kwargs.get("color", "#000000")),
-                              kwargs.get("line_style", "solid"),
-                              _uno_factory())
-            border = build_border(sides, line, _uno_factory())
             paddings = padding_values(kwargs.get("padding_mm"),
                                       kwargs.get("padding"))
+            if apply_border:
+                line = build_line(kwargs.get("width_mm", 0.5),
+                                  border_color(kwargs.get("color",
+                                                          "#000000")),
+                                  kwargs.get("line_style", "solid"),
+                                  _uno_factory())
+                border = build_border(sides, line, _uno_factory())
         except ValueError as e:
             return {"status": "error", "message": str(e), "retryable": False}
 
         applied_table = False
-        try:
-            table.setPropertyValue("TableBorder2", border)
-            applied_table = True
-        except Exception:
-            for cell in _cells(table):
-                info = cell.getPropertySetInfo()
-                for side in sides:
-                    prop = _SIDES[side][2]
-                    if info.hasPropertyByName(prop):
-                        cell.setPropertyValue(prop, line)
+        if apply_border:
+            try:
+                table.setPropertyValue("TableBorder2", border)
+                applied_table = True
+            except Exception:
+                legacy = build_legacy_line(
+                    kwargs.get("width_mm", 0.5),
+                    border_color(kwargs.get("color", "#000000")),
+                    _uno_factory())
+                for cell in _cells(table):
+                    info = cell.getPropertySetInfo()
+                    for side in sides:
+                        for prop in _SIDES[side][2]:
+                            if not info.hasPropertyByName(prop):
+                                continue
+                            value = line if prop.endswith("2") else legacy
+                            cell.setPropertyValue(prop, value)
+                            break
 
         count = 0
         for cell in _cells(table):
@@ -222,7 +309,8 @@ class TableBorder(ToolBase):
             count += 1
 
         return {"status": "ok", "table_name": table_name,
-                "action": "apply", "sides": sides,
+                "action": "apply",
+                "sides": sides if apply_border else [],
                 "applied_table_border": applied_table, "cells": count,
-                "padding_mm": {prop: value / 100.0
+                "padding_mm": {prop: round(value / 100.0, 1)
                                for prop, value in paddings.items()}}

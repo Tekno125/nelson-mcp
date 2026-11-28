@@ -11,11 +11,20 @@ list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
 `text_paragraph` (combined Indents & Spacing in mm, alias `text_indent`);
 `tools/table_border.py` adds `table_border` (TableBorder2/BorderLine2 and cell
 padding). Shared UNO helpers moved to `plugin/modules/writer/paragraph_support.py`.
-Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`. All
+Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
+`tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs). All
 are auto-discovered; no registry edit needed. No inch units anywhere.
+Confirmed bugs and their fix status are tracked in
+`dev/bugs/fork-validation-gaps.md`; remaining unresolved items are listed there.
 Remaining planned features are in `docs/future-features.md` (numbering Position,
 tab stops, one-step manual-number conversion, table-cell targeting, style
-properties).
+properties). Local bug fixes: `table_delete` falls back to the body text when a
+table anchor has no `getText()`; nav table discovery uses the body element
+enumeration (`document.find_table_paragraph_index`) because a table anchor is
+not a paragraph range; `table_border(action="get")` reads both cell
+`TopBorder`/etc. and the table's `TableBorder2`. Nav tools inside one
+`batch_execute` see pre-batch paragraph ranges (cache invalidation is deferred
+to the end of the batch) — call them in a separate request after table edits.
 
 ## Project
 

@@ -1,7 +1,7 @@
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     TARGET_PARAMETERS, available_numbering_styles, get_paragraph,
-    read_numbering, resolve_numbering_style, target_indices)
+    is_paragraph, read_numbering, resolve_numbering_style, target_indices)
 
 
 class TextNumbering(ToolBase):
@@ -55,7 +55,10 @@ class TextNumbering(ToolBase):
 
     def execute(self, ctx, **kwargs):
         action = kwargs.get("action", "apply")
-        indices = target_indices(kwargs, ctx)
+        try:
+            indices = target_indices(kwargs, ctx)
+        except ValueError as e:
+            return {"status": "error", "message": str(e), "retryable": False}
         if not indices:
             return {"status": "error",
                     "message": "Provide locator, paragraph_index or "
@@ -82,6 +85,10 @@ class TextNumbering(ToolBase):
         if start is not None:
             start = int(start)
         continue_previous = bool(kwargs.get("continue_previous", False))
+        if start is not None and continue_previous:
+            return {"status": "error", "retryable": False,
+                    "message": "start cannot be combined with "
+                               "continue_previous."}
 
         paragraphs = []
         for index in indices:
@@ -89,6 +96,10 @@ class TextNumbering(ToolBase):
             if paragraph is None:
                 return {"status": "error",
                         "message": "Paragraph %d not found." % index}
+            if not is_paragraph(paragraph):
+                return {"status": "error", "retryable": False,
+                        "message": "Locator points to a non-paragraph object "
+                                   "at index %d." % index}
             paragraphs.append((index, paragraph))
 
         changes = []

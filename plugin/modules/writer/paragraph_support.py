@@ -56,7 +56,10 @@ def hmm_to_mm(value):
 def target_indices(kwargs, ctx=None):
     indices = kwargs.get("paragraph_indices")
     if indices:
-        return [int(i) for i in indices]
+        values = [int(i) for i in indices]
+        if any(i < 0 for i in values):
+            raise ValueError("paragraph indices cannot be negative.")
+        return values
     index = kwargs.get("paragraph_index")
     if index is None and kwargs.get("locator") and ctx is not None:
         resolved = ctx.services.document.resolve_locator(
@@ -64,7 +67,10 @@ def target_indices(kwargs, ctx=None):
         index = resolved.get("para_index") if resolved else None
     if index is None:
         return None
-    return [int(index)]
+    index = int(index)
+    if index < 0:
+        raise ValueError("paragraph_index cannot be negative.")
+    return [index]
 
 
 def resolve_numbering_style(doc, style):
@@ -91,6 +97,14 @@ def available_numbering_styles(doc):
 def get_paragraph(ctx, index):
     target, _ = ctx.services.document.find_paragraph_element(ctx.doc, index)
     return target
+
+
+def is_paragraph(element):
+    """True for body paragraphs; tables and other objects have no ParaStyleName."""
+    try:
+        return element.getPropertySetInfo().hasPropertyByName("ParaStyleName")
+    except Exception:
+        return False
 
 
 def property_value(paragraph, name):
@@ -176,6 +190,9 @@ def line_spacing_change(paragraph, group, struct_factory=None):
             "line_spacing.mode must be one of %s."
             % ", ".join(list(PRESET_HEIGHTS) + list(MODE_BY_NAME)))
     value = group.get("value")
+    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and value < 0):
+        raise ValueError("line spacing value cannot be negative.")
     if mode in PRESET_HEIGHTS and "value" not in group:
         height = PRESET_HEIGHTS[mode]
     elif mode == "proportional":

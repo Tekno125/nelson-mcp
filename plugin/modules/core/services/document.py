@@ -630,6 +630,32 @@ class DocumentService(ServiceBase):
             pass
         return -1
 
+    def find_table_paragraph_index(self, model, table, name=None):
+        """Return the body index of a text table, or -1.
+
+        A table occupies one slot in the body text enumeration, but its
+        anchor is not a paragraph text range, so find_paragraph_for_range()
+        cannot locate it. Compare the enumerated table object/name instead.
+        """
+        for i, element in enumerate(self.get_paragraph_ranges(model)):
+            try:
+                # A table is enumerated as XTextContent, not as a paragraph;
+                # getCellNames() is available on Writer text tables and not
+                # on paragraphs, so it is a safer test than supportsService.
+                if not hasattr(element, "getCellNames"):
+                    continue
+                if name is not None:
+                    try:
+                        if element.getName() == name:
+                            return i
+                    except Exception:
+                        pass
+                if element == table:
+                    return i
+            except Exception:
+                continue
+        return -1
+
     def find_paragraph_element(self, model, para_index):
         """Find a paragraph element by index. Returns (element, max_index).
 
@@ -789,16 +815,40 @@ class DocumentService(ServiceBase):
             controller = model.getCurrentController()
             vc = controller.getViewCursor()
             saved_page = vc.getPage()
+            try:
+                saved_cursor = model.getText().createTextCursorByRange(
+                    vc.getStart())
+            except Exception:
+                # The view cursor may already be inside a table cell or frame.
+                saved_cursor = None
             para_ranges = self.get_paragraph_ranges(model)
-            if para_index >= len(para_ranges):
+            if para_index < 0 or para_index >= len(para_ranges):
                 return 1
+            element = para_ranges[para_index]
             model.lockControllers()
             try:
-                vc.gotoRange(para_ranges[para_index].getStart(), False)
+                if hasattr(element, "getCellNames"):
+                    # A table has no getStart(); position the cursor at its
+                    # first cell instead of falling back to page 1.
+                    names = element.getCellNames()
+                    if names:
+                        cell = element.getCellByName(names[0])
+                        vc.gotoRange(cell.getStart(), False)
+                    else:
+                        vc.gotoRange(element.getAnchor(), False)
+                else:
+                    vc.gotoRange(element.getStart(), False)
                 page = vc.getPage()
             finally:
                 model.unlockControllers()
-            # Restore viewport to original page
+            # Restore the exact cursor position, not just the page: leaving
+            # the cursor inside a table cell breaks later body-text cursors.
+            if saved_cursor is not None:
+                try:
+                    vc.gotoRange(saved_cursor, False)
+                    return page
+                except Exception:
+                    pass
             if vc.getPage() != saved_page:
                 vc.jumpToPage(saved_page)
             return page

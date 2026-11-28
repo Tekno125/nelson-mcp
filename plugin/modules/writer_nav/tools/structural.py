@@ -78,7 +78,8 @@ class GotoPage(ToolBase):
 
             doc.lockControllers()
             try:
-                objects = _scan_page_objects(doc, vc, actual_page)
+                objects = _scan_page_objects(doc, vc, actual_page,
+                                             ctx.services.document)
             finally:
                 doc.unlockControllers()
             # Leave the cursor on the requested page (scanning moved it around).
@@ -137,7 +138,8 @@ class GetPageObjects(ToolBase):
             saved_page = vc.getPage()
             doc.lockControllers()
             try:
-                objects = _scan_page_objects(doc, vc, page)
+                objects = _scan_page_objects(doc, vc, page,
+                                             doc_svc)
             finally:
                 doc.unlockControllers()
             # Restore AFTER unlock so viewport actually scrolls back
@@ -148,7 +150,7 @@ class GetPageObjects(ToolBase):
             return {"status": "error", "error": str(e)}
 
 
-def _scan_page_objects(doc, vc, page):
+def _scan_page_objects(doc, vc, page, doc_svc=None):
     """Scan a page for images, tables and text frames. Moves the view cursor."""
     images = []
     if hasattr(doc, "getGraphicObjects"):
@@ -172,8 +174,16 @@ def _scan_page_objects(doc, vc, page):
         for name in doc.getTextTables().getElementNames():
             try:
                 t = doc.getTextTables().getByName(name)
-                vc.gotoRange(t.getAnchor(), False)
-                if vc.getPage() == page:
+                found_page = None
+                if doc_svc is not None:
+                    pi = doc_svc.find_table_paragraph_index(doc, t, name)
+                    if pi >= 0:
+                        found_page = doc_svc.get_page_for_paragraph(doc, pi)
+                if found_page is None:
+                    # Fallback for tables not enumerated in the body text.
+                    vc.gotoRange(t.getAnchor(), False)
+                    found_page = vc.getPage()
+                if found_page == page:
                     tables.append({
                         "name": name,
                         "rows": t.getRows().getCount(),

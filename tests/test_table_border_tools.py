@@ -63,3 +63,39 @@ def test_tool_metadata_and_mutation():
     assert ok is True and error is None
     ok, error = tool.validate(table_name="Table1", line_style="wavy")
     assert ok is False and "Allowed" in error
+
+
+def test_legacy_line_and_line_info():
+    line = t.build_legacy_line(0.5, 0xFF0000, factory)
+    assert line.uno_type == "com.sun.star.table.BorderLine"
+    assert line.OuterLineWidth == 50
+    info = t._line_info(line)
+    assert info == {"color": 0xFF0000, "width_mm": 0.5,
+                    "line_style": "solid"}
+    assert t._line_info(None) is None
+
+
+def test_read_cell_uses_cell_border_properties():
+    class Info:
+        def hasPropertyByName(self, name):
+            return name in ("TopBorder", "TopBorderDistance")
+
+    class Cell:
+        def __init__(self):
+            self.line = t.build_legacy_line(0.5, 0x0000FF, factory)
+
+        def getPropertySetInfo(self):
+            return Info()
+
+        def getPropertyValue(self, name):
+            if name == "TopBorder":
+                return self.line
+            if name == "TopBorderDistance":
+                return 199
+            raise KeyError(name)
+
+    state = t._read_cell(Cell())
+    assert state["border"]["top"] == {
+        "color": 0x0000FF, "width_mm": 0.5, "line_style": "solid"}
+    assert state["border"]["bottom"] is None
+    assert state["padding"]["top"] == 2.0
