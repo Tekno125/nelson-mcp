@@ -18,6 +18,38 @@ sudah diperbaiki dan kini menjadi regression test; `pytest` saat ini
   `AGENTS.md`) dan fallback garis dalam di LibreOffice lama (tidak bisa diuji
   dengan LibreOffice terpasang).
 
+## Putaran review kedua (28 Nov 2026)
+
+Test baru: `tests/test_fork_suspected_bugs.py`.
+
+**Terkonfirmasi bug (ditandai `xfail(strict=True)`):**
+
+- **#6 Preset `line_spacing` + `value` salah arti.**
+  `line_spacing_change(None, {"mode":"double","value":5})` menghasilkan
+  `Height=500` (proportional 500%), seharusnya tetap preset `double`
+  (`Height=200`). Lihat `test_preset_line_spacing_with_value_should_keep_preset`.
+- **#7 `level`/`start` non-numerik menimbulkan ValueError mentah.**
+  `TextNumbering.execute(..., level="abc")` / `start="abc"` melempar
+  `ValueError` yang tidak diterjemahkan ke `status: error`. Lihat
+  `test_numbering_rejects_non_numeric_level_cleanly` dan
+  `test_numbering_rejects_non_numeric_start_cleanly`.
+
+**Ternyata bukan bug:**
+
+- Proportional 100% dan `single` memiliki representasi UNO yang sama
+  (`Mode=0, Height=100`). `describe_line_spacing()` mengembalikan `single`,
+  tetapi tidak ada informasi yang hilang. Lihat
+  `test_proportional_100_and_single_share_the_same_uno_representation`.
+
+**Keterbatasan / belum terkonfirmasi (test lulus, mendokumentasikan perilaku):**
+
+- `table_border(action:"get")` hanya membaca sel pertama.
+- Tabel di frame/header tidak ditemukan `find_table_paragraph_index()`.
+- `get_page_for_paragraph()` mengembalikan `1` untuk indeks invalid.
+- Risiko cursor tertinggal di sel tabel **tidak berhasil direproduksi** lewat
+  tool yang tersedia; alur normal `nav_resolve` → `nav_page_objects` tetap
+  berhasil dan cursor kembali ke paragraf tubuh.
+
 ## Terkonfirmasi oleh test
 
 ### 1. `width_mm` negatif diterima
@@ -106,3 +138,27 @@ sudah diperbaiki dan kini menjadi regression test; `pytest` saat ini
   `AGENTS.md`, tapi belum dibuat test otomatis.
 
 Pembulatan `0,49 mm` / `1,99 mm` sudah diperbaiki dengan pembulatan 1 desimal.
+
+## Deskripsi tool kurang jelas (bukan bug runtime)
+
+AI memanggil `text_insert_batch` hanya dengan `paragraphs`, tanpa target, dan
+mendapat `Provide locator or paragraph_index`. Tool bekerja sesuai kode,
+tetapi deskripsi/schema tidak menyatakan bahwa target wajib. Sudah diperbaiki
+**teks deskripsi saja** (tanpa mengubah `required`, pesan error, atau logika)
+untuk semua tool yang memakai `_resolve_para_index()`:
+
+`text_insert`, `text_set`, `text_set_style`, `text_delete`, `text_duplicate`,
+`nav_heading_clone`, `text_insert_batch`, dan `equation_insert` (yang juga
+menerima `table_name` + `cell`).
+
+Untuk dokumen baru, contoh pemakaian yang benar:
+
+```
+text_insert_batch(paragraphs: [...], paragraph_index: 0, position: "before")
+```
+
+Atau untuk mengganti seluruh dokumen:
+
+```
+text_apply_range(target: "full", content: "...")
+```

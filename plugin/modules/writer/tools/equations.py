@@ -156,29 +156,45 @@ class InsertEquation(ToolBase):
     description = (
         "Insert an equation. display 'block' puts it in a paragraph of its "
         "own, centred, before or after the target paragraph; 'inline' "
-        "appends it to the target paragraph's text. Give table_name and "
-        "cell to put it in a table cell instead. Returns its name. "
+        "appends it to the target paragraph's text. A body target is "
+        "required: provide paragraph_index or locator, unless you give "
+        "table_name and cell to insert into a table cell instead. Returns "
+        "its name. "
         + _SYNTAX_NOTE)
     parameters = {
         "type": "object",
         "properties": {
             "formula": {"type": "string", "description": "StarMath source."},
-            "paragraph_index": {"type": "integer",
-                                "description": "Target paragraph (0-based)."},
-            "locator": {"type": "string",
-                        "description": ("Target locator ('paragraph:N', "
-                                        "'heading_text:Title', ...). "
-                                        "Overrides paragraph_index.")},
+            "paragraph_index": {
+                "type": "integer",
+                "description": (
+                    "Target paragraph (0-based) for a body equation. Provide "
+                    "this or locator, or use table_name and cell."),
+            },
+            "locator": {
+                "type": "string",
+                "description": (
+                    "Target locator ('paragraph:N', 'heading_text:Title', "
+                    "...). Provide this or paragraph_index, or use "
+                    "table_name and cell. Overrides paragraph_index when "
+                    "both are given."),
+            },
             "display": {"type": "string", "enum": ["block", "inline"],
                         "description": "Default 'block'."},
             "position": {"type": "string", "enum": ["before", "after"],
                          "description": ("For block: before or after the "
                                          "target paragraph (default "
                                          "'after').")},
-            "table_name": {"type": "string",
-                           "description": "Table to insert into."},
-            "cell": {"type": "string",
-                     "description": "Cell of table_name, e.g. 'B2'."},
+            "table_name": {
+                "type": "string",
+                "description": (
+                    "Table to insert into; alternative to paragraph_index "
+                    "and locator."),
+            },
+            "cell": {
+                "type": "string",
+                "description": "Cell of table_name, e.g. 'B2'; use with table_name.",
+            },
             "base_font_size": {"type": "integer",
                                "description": "Base font size in points."},
         },

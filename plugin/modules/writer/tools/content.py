@@ -511,8 +511,9 @@ class InsertAtParagraph(ToolBase):
     name = "text_insert"
     aliases = ["insert_at_paragraph"]
     description = (
-        "Insert a paragraph of text at a paragraph index or locator. This "
-        "adds text, it does not replace any. To replace one paragraph use "
+        "Insert a paragraph of text at a paragraph index or locator. A target "
+        "is required: provide either paragraph_index or locator. This adds "
+        "text, it does not replace any. To replace one paragraph use "
         "text_set; for a larger rewrite use text_apply_range."
     )
     parameters = {
@@ -520,13 +521,14 @@ class InsertAtParagraph(ToolBase):
         "properties": {
             "paragraph_index": {
                 "type": "integer",
-                "description": "0-based paragraph index.",
+                "description": "Target paragraph index (0-based). Provide this or locator.",
             },
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator: 'paragraph:N', 'bookmark:_mcp_x', "
-                    "'heading_text:Title', etc. Overrides paragraph_index."
+                    "Target locator: 'paragraph:N', 'bookmark:_mcp_x', "
+                    "'heading_text:Title', etc. Provide this or paragraph_index; "
+                    "overrides paragraph_index when both are given."
                 ),
             },
             "text": {
@@ -634,6 +636,7 @@ class SetParagraphText(ToolBase):
     aliases = ["set_paragraph_text"]
     description = (
         "Replace the entire text of a paragraph (preserves style). "
+        "A target is required: provide either paragraph_index or locator. "
         "Returns paragraph_index and bookmark (if heading) for stable "
         "addressing."
     )
@@ -643,13 +646,13 @@ class SetParagraphText(ToolBase):
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator: 'paragraph:N', 'bookmark:_mcp_x', "
-                    "'heading_text:Title', etc."
+                    "Target locator: 'paragraph:N', 'bookmark:_mcp_x', "
+                    "'heading_text:Title', etc. Provide this or paragraph_index."
                 ),
             },
             "paragraph_index": {
                 "type": "integer",
-                "description": "Target paragraph index (0-based).",
+                "description": "Target paragraph index (0-based). Provide this or locator.",
             },
             "text": {
                 "type": "string",
@@ -710,7 +713,8 @@ class SetParagraphStyle(ToolBase):
     intent = "edit"
     description = (
         "Set the paragraph style (e.g. 'Heading 1', 'Text Body', "
-        "'List Bullet')."
+        "'List Bullet'). A target is required: provide either "
+        "paragraph_index or locator."
     )
     parameters = {
         "type": "object",
@@ -718,13 +722,13 @@ class SetParagraphStyle(ToolBase):
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator: 'paragraph:N', 'bookmark:_mcp_x', "
-                    "'heading_text:Title', etc."
+                    "Target locator: 'paragraph:N', 'bookmark:_mcp_x', "
+                    "'heading_text:Title', etc. Provide this or paragraph_index."
                 ),
             },
             "paragraph_index": {
                 "type": "integer",
-                "description": "Target paragraph index (0-based).",
+                "description": "Target paragraph index (0-based). Provide this or locator.",
             },
             "style": {
                 "type": "string",
@@ -779,20 +783,23 @@ class DeleteParagraph(ToolBase):
     name = "text_delete"
     aliases = ["delete_paragraph"]
     intent = "edit"
-    description = "Delete a paragraph from the document."
+    description = (
+        "Delete a paragraph from the document. A target is required: "
+        "provide either paragraph_index or locator."
+    )
     parameters = {
         "type": "object",
         "properties": {
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator: 'paragraph:N', 'bookmark:_mcp_x', "
-                    "'heading_text:Title', etc."
+                    "Target locator: 'paragraph:N', 'bookmark:_mcp_x', "
+                    "'heading_text:Title', etc. Provide this or paragraph_index."
                 ),
             },
             "paragraph_index": {
                 "type": "integer",
-                "description": "Target paragraph index (0-based).",
+                "description": "Target paragraph index (0-based). Provide this or locator.",
             },
         },
     }
@@ -845,8 +852,9 @@ class DuplicateParagraph(ToolBase):
     aliases = ["duplicate_paragraph"]
     intent = "edit"
     description = (
-        "Duplicate a paragraph (with its style) after itself. "
-        "Use count > 1 to duplicate multiple consecutive paragraphs."
+        "Duplicate a paragraph (with its style) after itself. A target is "
+        "required: provide either paragraph_index or locator. Use count > 1 "
+        "to duplicate multiple consecutive paragraphs."
     )
     parameters = {
         "type": "object",
@@ -854,13 +862,13 @@ class DuplicateParagraph(ToolBase):
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator: 'paragraph:N', 'bookmark:_mcp_x', "
-                    "'heading_text:Title', etc."
+                    "Target locator: 'paragraph:N', 'bookmark:_mcp_x', "
+                    "'heading_text:Title', etc. Provide this or paragraph_index."
                 ),
             },
             "paragraph_index": {
                 "type": "integer",
-                "description": "Target paragraph index (0-based).",
+                "description": "Target paragraph index (0-based). Provide this or locator.",
             },
             "count": {
                 "type": "integer",
@@ -936,7 +944,9 @@ class CloneHeadingBlock(ToolBase):
     intent = "edit"
     description = (
         "Clone an entire heading block (heading + all sub-headings + body). "
-        "The clone is inserted right after the original block."
+        "A target is required: provide either paragraph_index or locator "
+        "pointing at the heading. The clone is inserted right after the "
+        "original block."
     )
     parameters = {
         "type": "object",
@@ -944,14 +954,18 @@ class CloneHeadingBlock(ToolBase):
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator of the heading to clone "
+                    "Target locator of the heading to clone "
                     "(e.g. 'bookmark:_mcp_abc123', "
-                    "'heading_text:Introduction')."
+                    "'heading_text:Introduction'). Provide this or "
+                    "paragraph_index."
                 ),
             },
             "paragraph_index": {
                 "type": "integer",
-                "description": "Paragraph index of the heading (0-based).",
+                "description": (
+                    "Paragraph index of the heading (0-based). Provide this "
+                    "or locator."
+                ),
             },
         },
     }
@@ -1035,9 +1049,12 @@ class InsertParagraphsBatch(ToolBase):
     aliases = ["insert_paragraphs_batch"]
     intent = "edit"
     description = (
-        "Insert multiple paragraphs in a single operation. "
-        "Each item in paragraphs is {\"text\": \"...\", \"style\": \"...\"}. "
-        "Style is optional."
+        "Insert multiple paragraphs in a single operation. Each item in "
+        "paragraphs is {\"text\": \"...\", \"style\": \"...\"}; style is "
+        "optional. A target is required: provide either paragraph_index or "
+        "locator. For a new/empty document use paragraph_index: 0 with "
+        "position: 'before'. To replace a whole document, use "
+        "text_apply_range(target: 'full') instead."
     )
     parameters = {
         "type": "object",
@@ -1045,13 +1062,13 @@ class InsertParagraphsBatch(ToolBase):
             "locator": {
                 "type": "string",
                 "description": (
-                    "Locator: 'paragraph:N', 'bookmark:_mcp_x', "
-                    "'heading_text:Title', etc."
+                    "Target locator: 'paragraph:N', 'bookmark:_mcp_x', "
+                    "'heading_text:Title', etc. Provide this or paragraph_index."
                 ),
             },
             "paragraph_index": {
                 "type": "integer",
-                "description": "Target paragraph index (0-based).",
+                "description": "Target paragraph index (0-based). Provide this or locator.",
             },
             "paragraphs": {
                 "type": "array",
@@ -1068,7 +1085,10 @@ class InsertParagraphsBatch(ToolBase):
             "position": {
                 "type": "string",
                 "enum": ["before", "after"],
-                "description": "'before' or 'after' (default: after).",
+                "description": (
+                    "Insert before or after the target paragraph (default: "
+                    "'after')."
+                ),
             },
         },
         "required": ["paragraphs"],
