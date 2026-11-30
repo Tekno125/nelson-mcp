@@ -3,7 +3,7 @@
 Ditemukan 28 Nov 2026 oleh `tests/test_fork_bug_probes.py`. Probe dijalankan
 sekali tanpa penanda: 3 regression test lolos, 5 probe gagal. Kelima probe
 sudah diperbaiki dan kini menjadi regression test; `pytest` saat ini
-**421 passed**. Riwayat bug tetap dicatat di bawah.
+**428 passed**. Riwayat bug tetap dicatat di bawah.
 
 ## Status perbaikan (28 Nov 2026)
 
@@ -22,17 +22,22 @@ sudah diperbaiki dan kini menjadi regression test; `pytest` saat ini
 
 Test baru: `tests/test_fork_suspected_bugs.py`.
 
-**Terkonfirmasi bug (ditandai `xfail(strict=True)`):**
+**Terkonfirmasi bug — sekarang FIXED:**
 
 - **#6 Preset `line_spacing` + `value` salah arti.**
-  `line_spacing_change(None, {"mode":"double","value":5})` menghasilkan
-  `Height=500` (proportional 500%), seharusnya tetap preset `double`
-  (`Height=200`). Lihat `test_preset_line_spacing_with_value_should_keep_preset`.
+  Dulu `line_spacing_change(None, {"mode":"double","value":5})` menghasilkan
+  `Height=500` (proportional 500%). Sekarang kombinasi itu **ditolak** dengan
+  error `value is not used with preset line spacing mode 'double'`, dan
+  deskripsi `text_paragraph` menyatakan aturan tersebut. Update `value`-saja
+  tanpa `mode` tetap memakai perilaku lama. Lihat
+  `test_preset_line_spacing_with_value_is_rejected`.
 - **#7 `level`/`start` non-numerik menimbulkan ValueError mentah.**
-  `TextNumbering.execute(..., level="abc")` / `start="abc"` melempar
-  `ValueError` yang tidak diterjemahkan ke `status: error`. Lihat
+  Sekarang `TextNumbering.execute(..., level="abc")` / `start="abc"`
+  mengembalikan `status: error`, `retryable: false`. Lihat
   `test_numbering_rejects_non_numeric_level_cleanly` dan
   `test_numbering_rejects_non_numeric_start_cleanly`.
+
+Penanda `xfail(strict=True)` sudah dihapus dari ketiga test tersebut.
 
 **Ternyata bukan bug:**
 

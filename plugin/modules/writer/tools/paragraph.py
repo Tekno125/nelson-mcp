@@ -16,8 +16,10 @@ class TextParagraph(ToolBase):
         "changed; omitted fields keep their current value. line_spacing.mode "
         "is single, 1.15, 1.5, double, proportional, at_least, leading or "
         "fixed; value is a percentage for proportional and millimetres for "
-        "at_least/leading/fixed. action 'get' reports all current values. "
-        "Use paragraph_index, paragraph_indices or locator."
+        "at_least/leading/fixed. Do not supply value together with a preset "
+        "mode (single, 1.15, 1.5, double) — those modes already define the "
+        "height and the call will be rejected. action 'get' reports all "
+        "current values. Use paragraph_index, paragraph_indices or locator."
     )
     parameters = {
         "type": "object",
@@ -51,7 +53,9 @@ class TextParagraph(ToolBase):
                 "type": "object",
                 "description": (
                     "Line spacing mode and value. value is percent for "
-                    "proportional, mm for at_least/leading/fixed."),
+                    "proportional, mm for at_least/leading/fixed, and must "
+                    "not be supplied with preset modes (single, 1.15, 1.5, "
+                    "double)."),
                 "properties": {
                     "mode": {
                         "type": "string",

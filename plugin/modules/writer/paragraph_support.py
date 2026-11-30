@@ -190,21 +190,32 @@ def line_spacing_change(paragraph, group, struct_factory=None):
             "line_spacing.mode must be one of %s."
             % ", ".join(list(PRESET_HEIGHTS) + list(MODE_BY_NAME)))
     value = group.get("value")
-    if (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and value < 0):
-        raise ValueError("line spacing value cannot be negative.")
-    if mode in PRESET_HEIGHTS and "value" not in group:
+    if "mode" in group and mode in PRESET_HEIGHTS:
+        if "value" in group:
+            raise ValueError(
+                "value is not used with preset line spacing mode '%s'."
+                % mode)
         height = PRESET_HEIGHTS[mode]
-    elif mode == "proportional":
-        if value is None or isinstance(value, bool):
-            raise ValueError("proportional line spacing needs value in percent.")
-        height = int(round(float(value)))
-        if height < 6 or height > 1000:
-            raise ValueError("proportional value must be between 6 and 1000.")
     else:
-        if value is None or isinstance(value, bool):
-            raise ValueError("%s line spacing needs value in mm." % mode)
-        height = mm_to_hmm(value)
+        # Without an explicit mode, a value-only update keeps the old
+        # behaviour of overriding the current height.
+        if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and value < 0):
+            raise ValueError("line spacing value cannot be negative.")
+        if mode in PRESET_HEIGHTS and "value" not in group:
+            height = PRESET_HEIGHTS[mode]
+        elif mode == "proportional":
+            if value is None or isinstance(value, bool):
+                raise ValueError(
+                    "proportional line spacing needs value in percent.")
+            height = int(round(float(value)))
+            if height < 6 or height > 1000:
+                raise ValueError(
+                    "proportional value must be between 6 and 1000.")
+        else:
+            if value is None or isinstance(value, bool):
+                raise ValueError("%s line spacing needs value in mm." % mode)
+            height = mm_to_hmm(value)
     if struct_factory is None:
         import uno
         struct_factory = lambda: uno.createUnoStruct(

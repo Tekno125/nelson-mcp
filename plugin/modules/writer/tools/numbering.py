@@ -77,13 +77,17 @@ class TextNumbering(ToolBase):
                     "retryable": False,
                 }
 
-        level = int(kwargs.get("level", 0))
+        try:
+            level = int(kwargs.get("level", 0))
+            start = kwargs.get("start")
+            if start is not None:
+                start = int(start)
+        except (TypeError, ValueError):
+            return {"status": "error", "retryable": False,
+                    "message": "level and start must be integers."}
         if level < 0 or level > 9:
             return {"status": "error",
                     "message": "level must be between 0 and 9."}
-        start = kwargs.get("start")
-        if start is not None:
-            start = int(start)
         continue_previous = bool(kwargs.get("continue_previous", False))
         if start is not None and continue_previous:
             return {"status": "error", "retryable": False,

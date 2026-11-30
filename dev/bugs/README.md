@@ -1,0 +1,32 @@
+# Indeks catatan bug
+
+File ini hanya **daftar isi**. Detail ada di file masing-masing.
+
+Jangan mencampurkan catatan ini dengan `docs/future-features.md` — file itu
+hanya untuk fitur yang belum dibuat.
+
+## Catatan aktif
+
+| File | Topik | Status | Test / catatan |
+|---|---|---|---|
+| [`fork-validation-gaps.md`](fork-validation-gaps.md) | Bug hasil review fork Nelson | Sebagian besar **fixed**; 2 masih terbuka | `tests/test_fork_bug_probes.py`, `tests/test_fork_suspected_bugs.py` |
+
+Masih terbuka di `fork-validation-gaps.md`:
+
+- jebakan cache `batch_execute` — `nav_*` dalam batch yang sama dengan edit
+  melihat paragraph range lama (sudah dicatat di `AGENTS.md`),
+- fallback garis dalam tabel di LibreOffice lama — tidak bisa diverifikasi
+  dengan LibreOffice versi sekarang.
+
+## Catatan bawaan upstream
+
+| File | Topik | Status |
+|---|---|---|
+| [`http-server-duplicate-start.md`](http-server-duplicate-start.md) | HTTP server gagal bind saat restart | partially fixed, masih intermiten |
+| [`startup-deadlock.md`](startup-deadlock.md) | deadlock cold start dengan dokumen (#35/#37, tdf#173208) | root-caused, fix dalam #2625 |
+| [`writer-crash-after-external-close.md`](writer-crash-after-external-close.md) | Writer abort saat dokumen ditutup lewat UNO | teramati 2×, bukan kode Nelson, tidak reproducible |
+
+## Raw trace (lampiran)
+
+`deadlock-2026-09-16-*.bt.txt` dan `crash-2026-09-16-ispasteallowed.bt.txt`
+adalah dumps thread dari kejadian di atas. Bukan catatan ringkas.

@@ -5,6 +5,9 @@ dokumen contoh, dan daftar fitur yang belum tersedia di Nelson beserta rencana
 implementasinya. Semua perubahan harus dilakukan memakai tool MCP/UNO.
 **Dilarang menyunting berkas `.docx`/`.odt` secara langsung.**
 
+Catatan bug dan keterbatasan ada di `dev/bugs/README.md` — tidak dicampurkan
+dengan daftar fitur di bawah.
+
 ## 1. Ringkasan pekerjaan yang sudah dilakukan
 
 - Nomor soal pilihan ganda dan esai disatukan menjadi **1–30** tanpa mengubah

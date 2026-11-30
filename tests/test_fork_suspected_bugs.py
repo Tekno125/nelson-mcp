@@ -1,10 +1,8 @@
 """Tests for suspected bugs found in the post-fix review.
 
-Passing tests document current/limited behaviour. Failing tests confirm a real
-bug and should be moved into dev/bugs/ once verified.
+All confirmed bugs from this file have been fixed; the remaining tests document
+current limitations. History: dev/bugs/fork-validation-gaps.md.
 """
-
-import pytest
 
 import plugin.modules.core.services.document as document_service
 from plugin.modules.writer.paragraph_support import (
@@ -47,12 +45,14 @@ class Ctx:
     doc = Doc()
 
 
-@pytest.mark.xfail(strict=True, reason="dev/bugs/fork-validation-gaps.md #6")
-def test_preset_line_spacing_with_value_should_keep_preset():
-    struct = line_spacing_change(
-        None, {"mode": "double", "value": 5}, line_struct)
-    # A preset mode must not be reinterpreted as proportional millimetres.
-    assert struct.Height == 200
+def test_preset_line_spacing_with_value_is_rejected():
+    try:
+        line_spacing_change(
+            None, {"mode": "double", "value": 5}, line_struct)
+    except ValueError as e:
+        assert "value is not used" in str(e)
+        return
+    raise AssertionError("preset mode with value was accepted")
 
 
 def test_proportional_100_and_single_share_the_same_uno_representation():
@@ -65,7 +65,6 @@ def test_proportional_100_and_single_share_the_same_uno_representation():
     assert describe_line_spacing(struct) == {"mode": "single", "value": None}
 
 
-@pytest.mark.xfail(strict=True, reason="dev/bugs/fork-validation-gaps.md #7")
 def test_numbering_rejects_non_numeric_level_cleanly():
     result = TextNumbering().execute(
         Ctx(), paragraph_index=1, level="abc")
@@ -73,7 +72,6 @@ def test_numbering_rejects_non_numeric_level_cleanly():
     assert result.get("retryable") is False
 
 
-@pytest.mark.xfail(strict=True, reason="dev/bugs/fork-validation-gaps.md #7")
 def test_numbering_rejects_non_numeric_start_cleanly():
     result = TextNumbering().execute(
         Ctx(), paragraph_index=1, start="abc")

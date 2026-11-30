@@ -13,8 +13,9 @@ list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
 padding). Shared UNO helpers moved to `plugin/modules/writer/paragraph_support.py`.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
-`tests/test_fork_suspected_bugs.py` (confirmed bugs plus documented limits).
-All are auto-discovered; no registry edit needed. No inch units anywhere.
+`tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
+document limits). All are auto-discovered; no registry edit needed. No inch
+units anywhere.
 Tool descriptions were clarified (text-only, no logic change): every tool that
 uses `_resolve_para_index()` now says in its description and parameter text
 that a target is required via `locator` **or** `paragraph_index`
@@ -22,8 +23,10 @@ that a target is required via `locator` **or** `paragraph_index`
 `nav_heading_clone`, `text_insert_batch`, and `equation_insert`, which also
 accepts `table_name` + `cell`). The `required` schema lists were deliberately
 left unchanged. Context: `dev/bugs/fork-validation-gaps.md`.
-Confirmed bugs and their fix status are tracked in
-`dev/bugs/fork-validation-gaps.md`; remaining unresolved items are listed there.
+`text_paragraph` now rejects `line_spacing.value` together with a preset
+`mode` (single/1.15/1.5/double), and `text_numbering` rejects non-numeric
+`level`/`start` cleanly. Bug notes are indexed in `dev/bugs/README.md`;
+details and fix status live in `dev/bugs/fork-validation-gaps.md`.
 Remaining planned features are in `docs/future-features.md` (numbering Position,
 tab stops, one-step manual-number conversion, table-cell targeting, style
 properties). Local bug fixes: `table_delete` falls back to the body text when a
