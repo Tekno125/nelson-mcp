@@ -5,6 +5,12 @@
 
 ## Local additions (fork)
 
+This is a fork by Tekno125 of `quazardous/nelson-mcp` (noted at the top of
+`README.md`). Upstream code stays MPL 2.0 (`LICENSE`); fork-added files carry
+`Copyright 2026 Tekno125` / `SPDX-License-Identifier: Apache-2.0` and are
+licensed under Apache 2.0 (`LICENSE-APACHE-2.0`). Both are documented in
+the README License section — do not remove the MPL 2.0 terms.
+
 `plugin/modules/writer/tools/numbering.py` adds `text_numbering` (apply/remove/get
 list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
 `NumberingStartValue`, `ParaIsNumberingRestart`); `tools/paragraph.py` adds
