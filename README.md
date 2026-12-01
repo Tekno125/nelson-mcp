@@ -1,6 +1,7 @@
 # Nelson MCP
 
-[![CI](https://github.com/quazardous/nelson-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/quazardous/nelson-mcp/actions/workflows/ci.yml)
+> [!NOTE]
+> **This is a fork.** This repository is maintained by [Tekno125](https://github.com/Tekno125) and forked from [quazardous/nelson-mcp](https://github.com/quazardous/nelson-mcp). On top of upstream, it adds local Writer tools (numbering, paragraph formatting, table borders) and related bug fixes. See [License](#license) for how the upstream and fork licenses apply.
 
 A LibreOffice extension that turns your documents into an MCP server. External AI clients connect over HTTP and get full access to document tools — reading, editing, navigating, formatting, and more.
 
@@ -34,7 +35,7 @@ Everything is set in **Tools > Options > Nelson**. For example, the HTTP page se
 
 ## Features
 
-- **145 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (97 with a Writer document, 50 with Calc)
+- **148 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (100 with a Writer document, 50 with Calc)
 - **Self-configuring agents** — with the config API on, an agent reads and changes Nelson's settings itself (read limits, exchange format, the name on its changes), while the settings that protect you stay reserved to Options. See [Let the agent configure Nelson](#let-the-agent-configure-nelson)
 - **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, calc, gallery) or create your own filtered endpoints
 - **Writer, Calc, Draw, Impress** — tools adapt to the active document type
@@ -48,7 +49,12 @@ Everything is set in **Tools > Options > Nelson**. For example, the HTTP page se
 
 ## Install
 
-1. Download the latest `.oxt` from the [releases page](https://github.com/quazardous/nelson-mcp/releases)
+Build the `.oxt` from this checkout (`make build`, see [Development](#development)).
+The original project and its releases live at
+[quazardous/nelson-mcp](https://github.com/quazardous/nelson-mcp) — upstream builds
+do **not** include this fork's extra Writer tools.
+
+1. Build the `.oxt` from this checkout
 2. In LibreOffice: **Tools > Extension Manager > Add**
 3. Restart LibreOffice
 4. The MCP server starts automatically (default: `http://localhost:8766/mcp`)
@@ -154,7 +160,7 @@ the narrowing happens on its own. In order of how much they cut:
 
 | Lever | What it does | Where |
 |---|---|---|
-| **Document type** | The tool list follows the active document — about 97 tools for Writer, 50 for Calc, out of 145. Automatic, and clients are notified when it changes | nothing to configure |
+| **Document type** | The tool list follows the active document — about 100 tools for Writer, 50 for Calc, out of 148. Automatic, and clients are notified when it changes | nothing to configure |
 | **Unconfigured features hide themselves** | Gallery and AI-image tools disappear entirely until you configure a gallery or an image provider. Launchers and tunnels expose no tools at all | nothing to configure |
 | **Custom endpoints** | Expose exactly the tools you choose on their own URL, e.g. 8 tools on `/mcp/minimal`. The surest way to keep a small model on the rails | Options > Nelson MCP > MCP |
 | **Presets** | Ready-made endpoint tool lists: `minimal`, `writer-edit`, `writer-read`, `calc`, `gallery` | Options > Nelson MCP > MCP |
@@ -216,6 +222,14 @@ Nelson MCP is the result of merging and reworking two other projects:
 
 ## License
 
-MPL 2.0 — see [`LICENSE`](LICENSE). The extension ships the same terms in
-[`extension/registration/license.txt`](extension/registration/license.txt), with the
-attribution for the code Nelson is derived from.
+Two licenses apply, depending on the code:
+
+- **MPL 2.0** — the original Nelson MCP code stays under the Mozilla Public
+  License 2.0, see [`LICENSE`](LICENSE). The extension ships the same terms in
+  [`extension/registration/license.txt`](extension/registration/license.txt), with the
+  attribution for the code Nelson is derived from. This upstream license is
+  unchanged by the fork.
+- **Apache 2.0** — code added in this fork is licensed under the Apache License
+  2.0, see [`LICENSE-APACHE-2.0`](LICENSE-APACHE-2.0). Those files are
+  marked in the source with `Copyright 2026 Tekno125` and
+  `SPDX-License-Identifier: Apache-2.0`.

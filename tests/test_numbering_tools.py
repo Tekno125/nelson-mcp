@@ -1,3 +1,6 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
 from plugin.modules.writer import paragraph_support as s
 from plugin.modules.writer.tools import numbering as n
 from plugin.modules.writer.tools import paragraph as p
