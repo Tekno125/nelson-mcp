@@ -1415,6 +1415,68 @@ def check_numbering_position(h):
     return "get/apply round-trip; UNO saw the same NumberingRules level"
 
 
+def check_numbering_convert(h):
+    """text_numbering_convert strips typed numbers and applies real numbering."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>1. Alpha.</p><p>2. Beta.</p><p>Catatan.</p>"))
+
+    read_state = (
+        "e=desktop.getCurrentComponent().getText().createEnumeration()\n"
+        "out=[]\n"
+        "for i in range(3):\n"
+        " p=e.nextElement()\n"
+        " out.append([p.getString(), p.getPropertyValue("
+        "'NumberingStyleName'), p.getPropertyValue('NumberingLevel'),"
+        " p.getPropertyValue('NumberingStartValue'),"
+        " bool(p.getPropertyValue('ParaIsNumberingRestart'))])\n"
+        "print(json.dumps(out))\n")
+
+    result = h.call("text_numbering_convert", paragraph_indices=[0, 1],
+                    style="Numbering 123", level=0, start=1)
+    if result.get("status") != "ok" or result.get("count") != 2:
+        raise Fail("text_numbering_convert failed: %s" % result)
+    if [x["prefix_removed"] for x in result.get("converted") or []] != [
+            "1. ", "2. "]:
+        raise Fail("wrong prefixes removed: %s" % result)
+
+    # Read the live document over UNO, not the tool's own answer.
+    state = h.uno_run(read_state)
+    if state is None:
+        return "SKIPPED — uno module unavailable for the out-of-band check"
+    if [row[0] for row in state] != ["Alpha.", "Beta.", "Catatan."]:
+        raise Fail("typed numbers were not stripped: %s" % state)
+    if (state[0][1] != "Numbering 123" or state[1][1] != "Numbering 123"
+            or state[0][2] != 0 or state[0][3] != 1
+            or state[0][4] is not True or state[1][4] is not False):
+        raise Fail("numbering properties in the live document: %s" % state)
+    if state[2][1] == "Numbering 123":
+        raise Fail("the untargeted paragraph was numbered: %s" % state)
+
+    skipped = h.call("text_numbering_convert", paragraph_index=2)
+    if (skipped.get("status") != "ok" or skipped.get("count") != 0
+            or not skipped.get("skipped") or "warning" not in skipped):
+        raise Fail("a non-matching paragraph was not reported: %s" % skipped)
+    bad = h.call("text_numbering_convert", paragraph_index=0,
+                 pattern="[0-9]+\\. ")
+    if bad.get("status") == "ok" or "^" not in json.dumps(bad):
+        raise Fail("an unanchored pattern was not refused: %s" % bad)
+
+    # One Ctrl+Z must restore both the deleted numbers and the numbering.
+    undo = h.call("doc_undo")
+    if undo.get("undone") != 1:
+        raise Fail("doc_undo did not undo the conversion: %s" % undo)
+    restored = h.uno_run(read_state)
+    if restored is None:
+        return "SKIPPED — uno module unavailable for the out-of-band check"
+    if (restored[0][0] != "1. Alpha." or restored[1][0] != "2. Beta."
+            or restored[0][1] == "Numbering 123"
+            or restored[1][1] == "Numbering 123"):
+        raise Fail("one undo did not restore text and numbering: %s" % restored)
+    return "typed numbers stripped; UNO saw real numbering; one undo restored both"
+
+
 def _texts(h):
     read = h.call("text_read", start_index=0, count=20)
     return [p.get("text", "") for p in read.get("paragraphs") or []]
@@ -2616,6 +2678,7 @@ CHECKS = [
     ("style_set (#2647)", check_style_set),
     ("tab stops", check_tab_stops),
     ("numbering position", check_numbering_position),
+    ("numbering convert", check_numbering_convert),
     ("reads are capped (#39)", check_reads_are_capped),
     ("markdown exchange (#2635)", check_markdown_exchange),
     ("close after rewrite (#2651)", check_close_after_rewrite),

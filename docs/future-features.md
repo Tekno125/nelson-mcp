@@ -129,14 +129,29 @@ dengan `\t`, jadi tidak perlu tool terpisah untuk penyisipan.
 
 ### 2.4 Konversi angka ketikan ke numbering otomatis dalam satu langkah
 
-Saat ini perlu dua langkah: `text_replace` dengan regex `^\d+\. ` → `""`,
+**Status: sudah diimplementasikan** di
+`plugin/modules/writer/tools/numbering_convert.py` sebagai tool
+`text_numbering_convert` (nama Inggris, tanpa alias Indonesia). Tool ini
+menghapus prefix yang cocok dengan cursor UNO pada satu paragraf, lalu memasang
+numbering; satu panggilan = satu undo context dari framework. Pola regex default
+`^[0-9]+\.\s+` dan wajib diawali `^` serta tidak boleh mencocokkan string kosong.
+Paragraf yang tidak cocok masuk `skipped` dan tidak diubah. Smoke check
+`check_numbering_convert` membaca teks dan properti numbering dari dokumen hidup
+lewat soket UNO, lalu membuktikan satu `doc_undo` memulihkan keduanya.
+
+**Perhatian:** seluruh bagian yang cocok dengan `pattern` dihapus, jadi pola
+kustom yang terlalu luas (mis. `^.+`) dapat menghapus seluruh teks paragraf.
+Gunakan default yang sempit, periksa `converted`/`skipped` dengan `text_read`,
+dan panggil `doc_undo` sebelum menyimpan bila hasilnya salah.
+
+Rencana awal: dua langkah `text_replace` dengan regex `^\d+\. ` → `""`,
 kemudian `text_numbering` dengan gaya dan nomor awal. Usulkan satu tool:
 
 ```
-text_numbering_konversi
-├─ paragraph_indices / locator
-├─ pola: "^[0-9]+\\.\\s"
-├─ gaya, nomor_awal, level
+text_numbering_convert
+├─ paragraph_index / paragraph_indices / locator
+├─ pattern: "^[0-9]+\\.\\s+"
+├─ style, start, level, continue_previous
 └─ menghapus angka ketikan dan memasang numbering dalam satu transaksi undo
 ```
 

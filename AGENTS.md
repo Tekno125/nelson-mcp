@@ -21,9 +21,13 @@ padding); `tools/tab_stops.py` adds `text_tab_stops` (ParaTabStops via
 remove index); `tools/numbering_position.py` adds `text_numbering_position`
 (NumberingRules level Position fields via
 `uno.Any("[]com.sun.star.beans.PropertyValue", ...)`, style + level target,
-apply/get). Shared UNO helpers moved to `plugin/modules/writer/paragraph_support.py`.
+apply/get); `tools/numbering_convert.py` adds `text_numbering_convert` (strip a
+typed number from targeted paragraphs with a UNO cursor, then apply real
+numbering in one tool call / one undo step). Shared UNO helpers moved to
+`plugin/modules/writer/paragraph_support.py`.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
+`tests/test_numbering_convert_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch
