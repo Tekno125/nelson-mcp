@@ -100,6 +100,20 @@ class Harness:
 
     # -- lifecycle --------------------------------------------------
 
+    def _profile_url(self):
+        if os.name == "nt":
+            return "file:///" + self.profile.replace("\\", "/")
+        return "file://%s" % self.profile
+
+    def _uno_python(self):
+        """LO's own Python has pyuno on Windows; the system one often has not."""
+        chosen = os.environ.get("SOFFICE")
+        if chosen:
+            cand = os.path.join(os.path.dirname(chosen), "python.exe")
+            if os.path.exists(cand):
+                return cand
+        return sys.executable
+
     def oxt(self):
         for name in ("nelson.oxt",):
             p = os.path.join(ROOT, "build", name)
@@ -124,7 +138,7 @@ class Harness:
                                     "seed_registry.py"), self.profile])
         unopkg = self._find("unopkg")
         self._run([unopkg, "add", "-f", oxt,
-                   "-env:UserInstallation=file://%s" % self.profile])
+                   "-env:UserInstallation=%s" % self._profile_url()])
 
     def launch(self):
         soffice = self._find("soffice")
@@ -153,7 +167,7 @@ class Harness:
             % self.port) + self.extra_config
         cmd = [
             soffice, "--nologo", "--norestore", "--nolockcheck",
-            "-env:UserInstallation=file://%s" % self.profile,
+            "-env:UserInstallation=%s" % self._profile_url(),
             "--accept=socket,host=localhost,port=%d;urp;" % self.uno_port,
         ]
         if self.wbox:
@@ -320,7 +334,7 @@ class Harness:
             "    except Exception: pass\n"
             "import json; print(json.dumps(out))\n" % self.uno_port)
         try:
-            r = subprocess.run([sys.executable, "-c", script],
+            r = subprocess.run([self._uno_python(), "-c", script],
                                capture_output=True, text=True, timeout=60)
         except Exception:
             return None
@@ -356,7 +370,7 @@ class Harness:
             "        print('ok'); sys.exit(0)\n"
             "print('missing'); sys.exit(2)\n" % (self.uno_port, url_suffix, text))
         try:
-            r = subprocess.run([sys.executable, "-c", script],
+            r = subprocess.run([self._uno_python(), "-c", script],
                                capture_output=True, text=True, timeout=60)
         except Exception:
             return False
@@ -379,7 +393,7 @@ class Harness:
             "'com.sun.star.frame.Desktop',c)\n" % self.uno_port) + body
         self.uno_last_error = None
         try:
-            r = subprocess.run([sys.executable, "-c", script],
+            r = subprocess.run([self._uno_python(), "-c", script],
                                capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
                 self.uno_last_error = (r.stderr.strip().splitlines() or ["?"])[-1]
@@ -421,9 +435,13 @@ class Harness:
         # the same directory.
         chosen = os.environ.get("SOFFICE")
         if chosen:
-            cand = os.path.join(os.path.dirname(chosen), binary)
-            if os.path.exists(cand):
-                return cand
+            base = os.path.join(os.path.dirname(chosen), binary)
+            candidates = [base]
+            if os.name == "nt":
+                candidates += [base + ext for ext in (".exe", ".com", ".bat")]
+            for cand in candidates:
+                if os.path.exists(cand):
+                    return cand
             raise Fail("%s not found next to SOFFICE=%s" % (binary, chosen))
         found = shutil.which(binary)
         if found:
@@ -1279,6 +1297,122 @@ def check_style_set(h):
     return "%r restyled and saved; bad value and misspelt name refused; " \
            "unknown font %s" % (style, "warned" if warned
                                 else "not warned (font list unavailable)")
+
+
+def check_tab_stops(h):
+    """text_tab_stops writes real ParaTabStops, readable outside Nelson."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full",
+           content="<p>Alpha.</p><p>Beta.</p>")
+    def summary(stops):
+        # Writer rounds mm through twips: 60 mm reads back as 60.01 mm.
+        return [(round(x["position_mm"], 1), x["align"], x["fill_char"])
+                for x in stops]
+
+    set_result = h.call(
+        "text_tab_stops", paragraph_index=0, action="set",
+        tabs=[{"position_mm": 60, "align": "right", "fill_char": "."},
+              {"position_mm": 20, "align": "left"}])
+    if set_result.get("status") != "ok":
+        raise Fail("text_tab_stops set failed: %s" % set_result)
+    if summary(set_result.get("after", [])) != [
+            (20.0, "left", " "), (60.0, "right", ".")]:
+        raise Fail("text_tab_stops set gave %s" % set_result)
+
+    # Read the live document through UNO, not through the tool's own answer.
+    read = h.uno_run(
+        "e=desktop.getCurrentComponent().getText().createEnumeration()\n"
+        "p=e.nextElement()\n"
+        "raw=p.getPropertyValue('ParaTabStops')\n"
+        "out=[[t.Position, getattr(t.Alignment,'value',str(t.Alignment)),"
+        "getattr(t.FillChar,'value',t.FillChar)] for t in raw]\n"
+        "print(json.dumps(out))\n")
+    if read is None:
+        return "SKIPPED — uno module unavailable for the out-of-band check"
+    if (len(read) != 2 or abs(read[0][0] - 2000) > 5
+            or read[0][1] != "LEFT" or abs(read[1][0] - 6000) > 5
+            or read[1][1] != "RIGHT" or read[1][2] != "."):
+        raise Fail("ParaTabStops in the live document are %s" % read)
+
+    added = h.call("text_tab_stops", paragraph_index=0, action="add",
+                   tabs=[{"position_mm": 100, "align": "center"}])
+    if summary(added.get("after", [])) != [
+            (20.0, "left", " "), (60.0, "right", "."),
+            (100.0, "center", " ")]:
+        raise Fail("add did not append a sorted stop: %s" % added)
+    removed = h.call("text_tab_stops", paragraph_index=0, action="remove",
+                     index=1)
+    if summary(removed.get("after", [])) != [
+            (20.0, "left", " "), (100.0, "center", " ")]:
+        raise Fail("remove used the wrong 0-based index: %s" % removed)
+
+    before = h.uno_record_changes()
+    got = h.call("text_tab_stops", paragraph_index=0, action="get")
+    after = h.uno_record_changes()
+    if summary(got.get("after", [])) != [
+            (20.0, "left", " "), (100.0, "center", " ")]:
+        raise Fail("get did not report the remaining stops: %s" % got)
+    if before is not None and after is not None and any(v for _, v in after):
+        raise Fail("a read turned on change recording: %s" % after)
+    bad = h.call("text_tab_stops", paragraph_index=0, action="remove",
+                 index=9)
+    if bad.get("status") == "ok" or "out of range" not in json.dumps(bad):
+        raise Fail("an out-of-range index was not refused: %s" % bad)
+    return "set/add/remove/get round-trip; UNO saw the same ParaTabStops"
+
+
+def check_numbering_position(h):
+    """text_numbering_position edits a style's rules, seen from outside."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full",
+           content="<p>One.</p><p>Two.</p>")
+    h.call("text_numbering", paragraph_index=0, action="apply",
+           style="Numbering 123", level=0)
+    applied = h.call(
+        "text_numbering_position", style="Numbering 123", level=0,
+        action="apply", position={
+            "aligned_at_mm": 6.4, "alignment": "end",
+            "followed_by": "space", "tab_stop_at_mm": 25.4,
+            "indent_at_mm": 12.7})
+    if applied.get("status") != "ok":
+        raise Fail("text_numbering_position apply failed: %s" % applied)
+    after = applied.get("after") or {}
+    if after.get("alignment") != "end" or after.get("followed_by") != "space":
+        raise Fail("apply reported the wrong enums: %s" % after)
+    for key, want in (("aligned_at_mm", 6.4), ("tab_stop_at_mm", 25.4),
+                      ("indent_at_mm", 12.7)):
+        if abs(after.get(key, -1) - want) > 0.1:
+            raise Fail("apply reported %s=%s, expected %s"
+                       % (key, after.get(key), want))
+
+    # Read the style's rules straight from LibreOffice, not from the tool.
+    read = h.uno_run(
+        "s=desktop.getCurrentComponent().getStyleFamilies().getByName("
+        "'NumberingStyles').getByName('Numbering 123')\n"
+        "p={x.Name:x.Value for x in s.getPropertyValue("
+        "'NumberingRules').getByIndex(0)}\n"
+        "print(json.dumps([p.get('PositionAndSpaceMode'),p.get('Adjust'),"
+        "p.get('LabelFollowedBy'),p.get('ListtabStopPosition'),"
+        "p.get('FirstLineIndent'),p.get('IndentAt')]))\n")
+    if read is None:
+        return "SKIPPED — uno module unavailable for the out-of-band check"
+    mode, adjust, followed, tab, first, indent = read
+    if (mode != 1 or adjust != 1 or followed != 1
+            or abs(tab - 2540) > 10 or abs(indent - 1270) > 10
+            or abs(first + 630) > 10):
+        raise Fail("NumberingRules level 0 in the live document: %s" % read)
+
+    got = h.call("text_numbering_position", style="Numbering 123", level=0,
+                 action="get")
+    if (got.get("position") or {}).get("alignment") != "end":
+        raise Fail("get did not report the changed alignment: %s" % got)
+    bad = h.call("text_numbering_position", style="Numbering 123", level=0,
+                 position={"alignment": "middle"})
+    if bad.get("status") == "ok" or "alignment" not in json.dumps(bad):
+        raise Fail("an invalid alignment was not refused: %s" % bad)
+    return "get/apply round-trip; UNO saw the same NumberingRules level"
 
 
 def _texts(h):
@@ -2480,6 +2614,8 @@ CHECKS = [
     ("caches follow the document", check_caches_follow_the_document),
     ("search reports styles", check_search_reports_styles),
     ("style_set (#2647)", check_style_set),
+    ("tab stops", check_tab_stops),
+    ("numbering position", check_numbering_position),
     ("reads are capped (#39)", check_reads_are_capped),
     ("markdown exchange (#2635)", check_markdown_exchange),
     ("close after rewrite (#2651)", check_close_after_rewrite),

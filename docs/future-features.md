@@ -52,6 +52,15 @@ dengan mengubah `word/document.xml`.
 
 ### 2.2 Position pada numbering — pengaturan posisi label dan teks daftar
 
+**Status: sudah diimplementasikan** di
+`plugin/modules/writer/tools/numbering_position.py` sebagai tool terpisah
+`text_numbering_position` (bukan grup di `text_numbering`), menyasar `style` +
+`level` dengan `action: apply | get`. Perubahan ditulis ke `NumberingRules`
+level lewat `uno.Any("[]com.sun.star.beans.PropertyValue", ...)`; konstanta
+UNO diambil lewat `uno.getConstantByName`. `indent_at_mm` saja mempertahankan
+posisi label absolut. Smoke check `check_numbering_position` membaca balik
+properti level langsung dari dokumen hidup lewat soket UNO.
+
 Menggantikan rencana `label_gap` yang lebih sempit. Sasaran adalah seluruh
 halaman **Bullets and Numbering → Position** pada Writer:
 
@@ -64,9 +73,9 @@ Tab stop at        1,27 cm     → tab_stop_at_mm
 Indent at          1,27 cm     → indent_at_mm
 ```
 
-Usulan: tambahkan grup `position` ke `text_numbering` (atau tool khusus
-`numbering_position`) yang mengubah level `NumberingRules` tanpa mengganti
-gaya numbering.
+Keputusan: tool terpisah `text_numbering_position` yang mengubah level
+`NumberingRules` tanpa mengganti gaya numbering. Ini dipilih karena
+`text_numbering` menyasar paragraf, sedangkan posisi adalah milik style.
 
 Implementasi UNO: `PositionAndSpaceMode = LABEL_ALIGNMENT (1)`,
 `FirstLineIndent` (selisih label terhadap teks), `IndentAt`,
@@ -80,10 +89,20 @@ tool baru untuk itu.
 
 ### 2.3 Titik tab (tab stop) — perataan tanpa tabel tak terlihat
 
+**Status: sudah diimplementasikan** di
+`plugin/modules/writer/tools/tab_stops.py`. Satu panggilan menyasar satu
+paragraf (`paragraph_index` atau `locator`); `action: set | add | remove | get`,
+`remove` memakai indeks tab stop 0-based menurut urutan posisi. `set` dengan
+`tabs: []` menghapus semua tab stop. Menyisipkan karakter `\t` tetap lewat tool
+teks. Properti UNO `ParaTabStops` harus ditulis lewat
+`uno.Any("[]com.sun.star.style.TabStop", ...)`; tuple biasa ditolak UNO.
+Catatan: smoke check `check_tab_stops` di `scripts/smoke_test.py` memverifikasi
+nilai langsung dari dokumen hidup lewat soket UNO.
+
 Saat pengguna mengetik karakter Tab, kursor harus melompat ke titik tab sehingga
 beberapa baris bisa ditulis sejajar tanpa membuat tabel tak terlihat.
 
-Usulan tool `text_tab_stops`:
+Bentuk tool:
 
 ```
 text_tab_stops

@@ -10,8 +10,14 @@ list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
 `NumberingStartValue`, `ParaIsNumberingRestart`); `tools/paragraph.py` adds
 `text_paragraph` (combined Indents & Spacing in mm, alias `text_indent`);
 `tools/table_border.py` adds `table_border` (TableBorder2/BorderLine2 and cell
-padding). Shared UNO helpers moved to `plugin/modules/writer/paragraph_support.py`.
+padding); `tools/tab_stops.py` adds `text_tab_stops` (ParaTabStops via
+`uno.Any("[]com.sun.star.style.TabStop", ...)`, one paragraph per call, 0-based
+remove index); `tools/numbering_position.py` adds `text_numbering_position`
+(NumberingRules level Position fields via
+`uno.Any("[]com.sun.star.beans.PropertyValue", ...)`, style + level target,
+apply/get). Shared UNO helpers moved to `plugin/modules/writer/paragraph_support.py`.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
+`tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch
@@ -74,6 +80,47 @@ make help                   # All targets
 > extension, restarts LO, waits for bootstrap). **Do not** pipe its output
 > (`| tail`, `| grep`) — this causes buffering freezes. Run it plain with a long
 > timeout (300s+).
+
+### Manual build + deploy on Windows (when `make` is unavailable)
+
+Run from the repo root. Build:
+
+```powershell
+python scripts/generate_manifest.py
+python scripts/build_oxt.py --output build/nelson.oxt
+```
+
+Deploy. Removing the extension and wiping the cache is required — `unopkg add
+-f` alone can report success while LibreOffice keeps running the old code.
+Adjust the `unopkg.exe` path if LO is installed elsewhere.
+
+> **Ask before deploying:** this kills LibreOffice, so any unsaved document is
+> lost. Run it only when the user explicitly asked to install/deploy in the
+> current turn, or after they confirm. Do not run it merely because another
+> session reads this file — check the active document and ask first.
+
+```powershell
+Get-Process -Name soffice,soffice.bin -ErrorAction SilentlyContinue |
+    Stop-Process -Force
+Start-Sleep -Seconds 3
+$conf = "$env:APPDATA\LibreOffice\4\user"
+Remove-Item "$conf\.lock","$conf\user\.lock" -Force -ErrorAction SilentlyContinue
+& "D:\Program Files\LibreOffice\program\unopkg.exe" remove org.extension.nelson
+Start-Sleep -Seconds 2
+Remove-Item "$conf\uno_packages\cache","$conf\extensions" -Recurse -Force -ErrorAction SilentlyContinue
+$repo = (Get-Location).Path
+& "D:\Program Files\LibreOffice\program\unopkg.exe" add -f "$repo\build\nelson.oxt"
+Start-Process -FilePath "D:\Program Files\LibreOffice\program\soffice.exe" `
+    -ArgumentList "--norestore","--writer" -WindowStyle Normal
+Start-Sleep -Seconds 12
+Get-Content "$env:USERPROFILE\nelson.log" -Tail 10
+```
+
+Verify the deployed code, not only `install-exit=0`: inside
+`uno_packages\cache\uno_packages\<id>\nelson.oxt` the extension is an
+**extracted folder**, not a zip. Check that a changed file is present there.
+The MCP tool list in an already-running opencode session can stay stale until
+opencode is restarted.
 
 **Under wbox** (the usual agent loop) use the MCP tools instead, in this order —
 never deploy while soffice is running:
