@@ -1,7 +1,5 @@
 # Nelson MCP
 
-[![CI](https://github.com/Tekno125/nelson-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Tekno125/nelson-mcp/actions/workflows/ci.yml)
-
 > [!NOTE]
 > **This is a fork.** This repository is maintained by [Tekno125](https://github.com/Tekno125) and forked from [quazardous/nelson-mcp](https://github.com/quazardous/nelson-mcp). On top of upstream, it adds local Writer tools (numbering, paragraph formatting, table borders) and related bug fixes. See [License](#license) for how the upstream and fork licenses apply.
 
