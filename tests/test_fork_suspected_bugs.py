@@ -1,3 +1,6 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for suspected bugs found in the post-fix review.
 
 All confirmed bugs from this file have been fixed; the remaining tests document

@@ -1,3 +1,6 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     INDENT_FIELDS, SPACING_FIELDS, TARGET_PARAMETERS, flag_fields,

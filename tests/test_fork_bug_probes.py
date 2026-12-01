@@ -1,3 +1,6 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
 """Regression tests for the local fork.
 
 The test_probe_* functions were bug probes confirmed in
