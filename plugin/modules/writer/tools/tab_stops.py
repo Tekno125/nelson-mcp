@@ -1,3 +1,6 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     TARGET_PARAMETERS as _TARGET_PARAMETERS,
