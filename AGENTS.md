@@ -29,6 +29,11 @@ apply/get); `tools/numbering_convert.py` adds `text_numbering_convert` (strip a
 typed number from targeted paragraphs with a UNO cursor, then apply real
 numbering in one tool call / one undo step). Shared UNO helpers moved to
 `plugin/modules/writer/paragraph_support.py`.
+`style_props.py` extends `style_set` with style-level indents
+(`indent_before_text`, `indent_first_line`, `same_style_no_space`,
+`activate_page`) and CellStyles `border`/`padding`/`cell_background`; one
+readable name may map to several UNO properties (`MULTI`). `style_list` touches
+every family once because Writer creates `CellStyles` lazily.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,

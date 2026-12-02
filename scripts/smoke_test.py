@@ -1299,6 +1299,106 @@ def check_style_set(h):
                                 else "not warned (font list unavailable)")
 
 
+def check_style_set_extras(h):
+    """style_set handles style-level indents and CellStyles borders/padding."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>Body.</p><table><tr><td>A1</td><td>B1</td></tr></table>"))
+
+    changed = h.call("style_set", style_name="Text body", properties={
+        "indent_before_text": 7.51, "indent_first_line": -7.51,
+        "same_style_no_space": True, "activate_page": True})
+    if changed.get("status") != "ok":
+        raise Fail("style_set indent on Text body failed: %s" % changed)
+    want = {"indent_before_text": 7.51, "indent_first_line": -7.51,
+            "same_style_no_space": True, "activate_page": True}
+    if changed.get("after") != want:
+        raise Fail("style_set indent after=%s, expected %s"
+                   % (changed.get("after"), want))
+
+    # doc_create may not have made the document the active UNO component.
+    find_doc = (
+        "e=desktop.getComponents().createEnumeration()\n"
+        "d=None\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
+        "   d=x; break\n"
+        " except Exception:\n"
+        "  pass\n")
+
+    para_read = h.uno_run(
+        find_doc +
+        "s=d.getStyleFamilies().getByName('ParagraphStyles').getByName("
+        "'Text body')\n"
+        "print(json.dumps([s.getPropertyValue('ParaLeftMargin'),"
+        "s.getPropertyValue('ParaFirstLineIndent'),"
+        "s.getPropertyValue('ParaContextMargin'),"
+        "s.getPropertyValue('ParaRegisterModeActive')]))\n")
+    if para_read is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if (abs(para_read[0] - 751) > 5 or abs(para_read[1] + 751) > 5
+            or para_read[2] is not True or para_read[3] is not True):
+        raise Fail("style-level indents in the live style: %s" % para_read)
+
+    listed_styles = h.call("style_list", family="CellStyles")
+    if not isinstance(listed_styles, dict):
+        raise Fail("style_list returned %r" % (listed_styles,))
+    names = listed_styles.get("styles") or []
+    if not names:
+        raise Fail("no CellStyles available: %s" % names)
+    cell_name = names[0]["name"]
+    cell = h.call("style_set", style_name=cell_name, family="CellStyles",
+                  properties={
+                      "border": {"top": {"width_mm": 0.5,
+                                         "color": "#ff0000",
+                                         "line_style": "dashed"}},
+                      "padding": {"top": 2},
+                      "cell_background": "#12AB34"})
+    if cell.get("status") != "ok":
+        raise Fail("style_set on CellStyle %r failed: %s" % (cell_name, cell))
+    after = cell.get("after") or {}
+    # Writer rounds mm through twips: 0.5 mm can read back as 0.49 mm.
+    border_top = (after.get("border") or {}).get("top") or {}
+    if (border_top.get("color") != "#FF0000"
+            or border_top.get("line_style") != "dashed"
+            or abs(border_top.get("width_mm", -1) - 0.5) > 0.05):
+        raise Fail("cell border read back as %s" % after.get("border"))
+    padding = after.get("padding") or {}
+    if abs(padding.get("top", -1) - 2.0) > 0.05 or set(padding) != {"top"}:
+        raise Fail("cell padding read back as %s" % after.get("padding"))
+    if after.get("cell_background") != "#12AB34":
+        raise Fail("cell background read back as %s"
+                   % after.get("cell_background"))
+
+    # Read the live CellStyle over UNO, not the tool's own answer.
+    cell_read = h.uno_run(
+        find_doc +
+        "s=d.getStyleFamilies().getByName('CellStyles').getByName(%r)\n"
+        "b=s.getPropertyValue('TopBorder')\n"
+        "print(json.dumps([b.LineWidth, b.Color, b.LineStyle,"
+        "s.getPropertyValue('TopBorderDistance'),"
+        "s.getPropertyValue('BackColor')]))\n" % cell_name)
+    if cell_read is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if (abs(cell_read[0] - 50) > 5 or cell_read[1] != 0xFF0000
+            or cell_read[2] != 2 or abs(cell_read[3] - 200) > 5
+            or cell_read[4] != 0x12AB34):
+        raise Fail("live CellStyle border/padding/background: %s" % cell_read)
+
+    bad = h.call("style_set", style_name="Text body",
+                 properties={"border": {"top": {"width_mm": 1}}})
+    if bad.get("status") == "ok" or "not settable" not in json.dumps(bad):
+        raise Fail("border on a paragraph style was not refused: %s" % bad)
+    bad = h.call("style_set", style_name=cell_name, family="CellStyles",
+                 properties={"border": {"top": {"line_style": "wavy"}}})
+    if bad.get("status") == "ok" or "line_style" not in json.dumps(bad):
+        raise Fail("an invalid line style was not refused: %s" % bad)
+    return "style indents and CellStyle border/padding/background verified by UNO"
+
+
 def check_tab_stops(h):
     """text_tab_stops writes real ParaTabStops, readable outside Nelson."""
     h.reset()
@@ -2765,6 +2865,7 @@ CHECKS = [
     ("caches follow the document", check_caches_follow_the_document),
     ("search reports styles", check_search_reports_styles),
     ("style_set (#2647)", check_style_set),
+    ("style_set extras", check_style_set_extras),
     ("tab stops", check_tab_stops),
     ("numbering position", check_numbering_position),
     ("numbering convert", check_numbering_convert),

@@ -21,7 +21,32 @@ import re
 PARA = "ParagraphStyles"
 CHAR = "CharacterStyles"
 PAGE = "PageStyles"
-FAMILIES = (PARA, CHAR, PAGE)
+CELL = "CellStyles"
+FAMILIES = (PARA, CHAR, PAGE, CELL)
+
+# Writer CellStyles expose legacy TopBorder/... properties, but they accept a
+# BorderLine2 struct, so line styles survive (verified against live UNO).
+_LINE_STYLES = {
+    "none": 0x7FFF,
+    "solid": 0,
+    "dotted": 1,
+    "dashed": 2,
+    "double": 3,
+    "fine_dashed": 14,
+    "dash_dot": 16,
+    "dash_dot_dot": 17,
+}
+_REVERSE_LINE_STYLES = {value: key for key, value in _LINE_STYLES.items()}
+_BORDER_SIDES = ("top", "bottom", "left", "right")
+_BORDER_PROPS = {
+    "top": "TopBorder", "bottom": "BottomBorder",
+    "left": "LeftBorder", "right": "RightBorder",
+}
+_PADDING_PROPS = {
+    "top": "TopBorderDistance", "bottom": "BottomBorderDistance",
+    "left": "LeftBorderDistance", "right": "RightBorderDistance",
+}
+MULTI = None  # spec entry writes several UNO properties under one name
 
 _BOLD, _NORMAL = 150.0, 100.0          # com.sun.star.awt.FontWeight
 _ALIGN = {"left": "LEFT", "center": "CENTER", "right": "RIGHT",
@@ -82,7 +107,85 @@ def _enum_value(raw):
     return getattr(raw, "value", raw)
 
 
-# name -> (families, [(uno_property, to_uno)], from_uno, description)
+def _border_line(value):
+    """Descriptor for one BorderLine2, built without importing UNO here."""
+    if value is None:
+        value = {}
+    if not isinstance(value, dict):
+        raise StyleValueError("each border side must be an object.")
+    unknown = sorted(set(value) - {"width_mm", "color", "line_style"})
+    if unknown:
+        raise StyleValueError("border side has unknown fields: %s"
+                               % ", ".join(unknown))
+    width = value.get("width_mm", 0)
+    hmm = _mm_to_hmm(_number("border.width_mm", width, 0, 100))
+    style_name = value.get("line_style", "solid")
+    if style_name not in _LINE_STYLES:
+        raise StyleValueError("border.line_style must be one of %s, got %r"
+                               % (", ".join(_LINE_STYLES), style_name))
+    style = _LINE_STYLES[style_name]
+    if style == _LINE_STYLES["none"] or hmm == 0:
+        return ("struct", "com.sun.star.table.BorderLine2", {
+            "Color": 0, "InnerLineWidth": 0, "OuterLineWidth": 0,
+            "LineDistance": 0, "LineStyle": _LINE_STYLES["none"],
+            "LineWidth": 0})
+    color = _color("border.color", value.get("color", "#000000"))
+    return ("struct", "com.sun.star.table.BorderLine2", {
+        "Color": color, "InnerLineWidth": 0, "OuterLineWidth": hmm,
+        "LineDistance": 0, "LineStyle": style, "LineWidth": hmm})
+
+
+def _border_to_uno(value):
+    if not isinstance(value, dict) or not value:
+        raise StyleValueError("border must be a non-empty object of sides.")
+    unknown = sorted(set(value) - set(_BORDER_SIDES))
+    if unknown:
+        raise StyleValueError("border has unknown sides: %s. Allowed: %s"
+                               % (", ".join(unknown), ", ".join(_BORDER_SIDES)))
+    return [(_BORDER_PROPS[side], _border_line(value[side]))
+            for side in _BORDER_SIDES if side in value]
+
+
+def _border_from_uno(raws):
+    result = {}
+    for side, prop in _BORDER_PROPS.items():
+        if prop not in raws or raws[prop] is None:
+            continue
+        line = raws[prop]
+        width = getattr(line, "LineWidth", 0) or getattr(
+            line, "OuterLineWidth", 0) or 0
+        style = int(getattr(line, "LineStyle", 0) or 0)
+        result[side] = {
+            "width_mm": _hmm_to_mm(width),
+            "color": _color_back(getattr(line, "Color", -1)),
+            "line_style": _REVERSE_LINE_STYLES.get(style, "solid"),
+        }
+    return result
+
+
+def _padding_to_uno(value):
+    if not isinstance(value, dict) or not value:
+        raise StyleValueError("padding must be a non-empty object of sides.")
+    unknown = sorted(set(value) - set(_BORDER_SIDES))
+    if unknown:
+        raise StyleValueError("padding has unknown sides: %s. Allowed: %s"
+                               % (", ".join(unknown), ", ".join(_BORDER_SIDES)))
+    pairs = []
+    for side in _BORDER_SIDES:
+        if side not in value:
+            continue
+        pairs.append((
+            _PADDING_PROPS[side],
+            _mm_to_hmm(_number("padding.%s" % side, value[side], 0, 1000))))
+    return pairs
+
+
+def _padding_from_uno(raws):
+    return {side: _hmm_to_mm(raws[prop])
+            for side, prop in _PADDING_PROPS.items() if prop in raws}
+
+
+# name -> (families, uno_property or MULTI, to_uno, from_uno, description)
 # to_uno returns the value to set; ("enum", type, value) and
 # ("struct", type, {fields}) are built by the caller.
 def _spec():
@@ -162,6 +265,35 @@ def _spec():
             _orientation,
             lambda raw: "landscape" if raw else "portrait",
             "portrait or landscape (swaps the page size as needed)."),
+        "indent_before_text": (
+            (PARA,), "ParaLeftMargin",
+            lambda v: _mm_to_hmm(_number("indent_before_text", v, 0, 1000)),
+            _hmm_to_mm, "Indent from the left margin, in mm."),
+        "indent_first_line": (
+            (PARA,), "ParaFirstLineIndent",
+            lambda v: _mm_to_hmm(_number("indent_first_line", v, -1000, 1000)),
+            _hmm_to_mm, "First-line indent, in mm; negative is allowed."),
+        "same_style_no_space": (
+            (PARA,), "ParaContextMargin",
+            lambda v: _boolean("same_style_no_space", v),
+            lambda raw: bool(raw),
+            "true to drop space between paragraphs of the same style."),
+        "activate_page": (
+            (PARA,), "ParaRegisterModeActive",
+            lambda v: _boolean("activate_page", v),
+            lambda raw: bool(raw),
+            "true to activate the page style at this paragraph."),
+        "border": (
+            (CELL,), MULTI, _border_to_uno, _border_from_uno,
+            "Cell border sides {top, bottom, left, right}, each "
+            "{width_mm, color, line_style}."),
+        "padding": (
+            (CELL,), MULTI, _padding_to_uno, _padding_from_uno,
+            "Cell padding {top, bottom, left, right} in mm."),
+        "cell_background": (
+            (CELL,), "BackColor",
+            lambda v: _color("cell_background", v),
+            _color_back, "Cell background colour, '#RRGGBB'."),
     }
 
 
@@ -196,6 +328,11 @@ def allowed_for(family):
     return sorted(n for n, spec in PROPERTIES.items() if family in spec[0])
 
 
+def is_multi(name):
+    """True when one readable name spans several UNO properties."""
+    return PROPERTIES[name][1] is MULTI
+
+
 def translate(family, properties):
     """Validate readable *properties* for *family*.
 
@@ -217,7 +354,12 @@ def translate(family, properties):
     out = []
     for name in sorted(properties):
         _, uno_prop, to_uno, _, _ = PROPERTIES[name]
-        out.append((name, uno_prop, to_uno(properties[name])))
+        value = to_uno(properties[name])
+        if uno_prop is MULTI:
+            for prop, uno_value in value:
+                out.append((name, prop, uno_value))
+        else:
+            out.append((name, uno_prop, value))
     return out
 
 

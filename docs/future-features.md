@@ -176,12 +176,26 @@ sehingga paragraf di dalam sel tabel belum bisa diakses lewat
 
 ### 2.6 Properti gaya tambahan
 
-Perluas `style_props.py` dan skema `style_set` untuk:
+**Status: sudah diimplementasikan.** `style_props.py` kini mendukung:
 
-- garis tepi dan bantalan sel (`CellStyles`),
-- indentasi paragraf pada tingkat gaya (`ParaLeftMargin`,
-  `ParaFirstLineIndent`),
-- `ParaContextMargin` dan `ParaRegisterModeActive`.
+- `ParagraphStyles`: `indent_before_text`, `indent_first_line` (mm, boleh
+  negatif), `same_style_no_space`, `activate_page`;
+- `CellStyles`: `border` (objek per sisi berisi `width_mm`, `color`,
+  `line_style`), `padding` (objek per sisi dalam mm), dan `cell_background`
+  (`#RRGGBB`, properti UNO `BackColor`).
+
+`style_props` sekarang bisa memetakan satu nama ke beberapa properti UNO
+(`MULTI`); `style_set` mengelompokkan lagi untuk `before`/`after`. `style_list`
+menyentuh semua family sekali karena Writer membuat `CellStyles` secara lazy.
+Probe UNO langsung membuktikan CellStyle memakai `TopBorder`/`BottomBorder`/
+`LeftBorder`/`RightBorder` (menerima `BorderLine2`, termasuk `LineStyle`),
+`TopBorderDistance` dll., dan `BackColor`. Smoke check
+`check_style_set_extras` membaca balik gaya langsung dari dokumen hidup.
+
+Rencana awal: perluas `style_props.py` dan skema `style_set` untuk garis tepi
+dan bantalan sel (`CellStyles`), indentasi paragraf pada tingkat gaya
+(`ParaLeftMargin`, `ParaFirstLineIndent`), `ParaContextMargin` dan
+`ParaRegisterModeActive`.
 
 ### 2.7 Optimize Size pada tabel
 

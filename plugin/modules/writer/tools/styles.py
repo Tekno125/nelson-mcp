@@ -60,6 +60,15 @@ class ListStyles(ToolBase):
         doc = ctx.doc
         families = doc.getStyleFamilies()
 
+        # Writer creates cell styles lazily. Touching every family once makes
+        # CellStyles visible here (and therefore reachable by style_set),
+        # instead of an empty list until something else loads them.
+        for family_name in families.getElementNames():
+            try:
+                families.getByName(family_name).getElementNames()
+            except Exception:
+                pass
+
         # No family specified → list available families
         if not family:
             available = list(families.getElementNames())
@@ -183,9 +192,14 @@ class SetStyle(ToolBase):
     description = (
         "Change a style's formatting: font, size, bold, italic, colour, "
         "paragraph spacing and alignment, inheritance, page margins and "
-        "orientation. Changing the style changes every paragraph that uses "
-        "it — e.g. to change the font of the body text, set font_name on "
-        "the paragraph style the body uses ('Text body' or 'Standard'; "
+        "orientation. Paragraph styles also accept indent_before_text and "
+        "indent_first_line (mm, first line may be negative), "
+        "same_style_no_space and activate_page. CellStyles accept border "
+        "{top, bottom, left, right: {width_mm, color, line_style}}, padding "
+        "{top, bottom, left, right: mm} and cell_background ('#RRGGBB'). "
+        "Changing the style changes every paragraph or cell that uses it — "
+        "e.g. to change the font of the body text, set font_name on the "
+        "paragraph style the body uses ('Text body' or 'Standard'; "
         "text_read and text_search report each paragraph's style). "
         "Returns each property's value before and after."
     )
@@ -200,7 +214,8 @@ class SetStyle(ToolBase):
             },
             "family": {
                 "type": "string",
-                "enum": ["ParagraphStyles", "CharacterStyles", "PageStyles"],
+                "enum": ["ParagraphStyles", "CharacterStyles", "PageStyles",
+                         "CellStyles"],
                 "description": "Style family (default: ParagraphStyles).",
             },
             "properties": {
@@ -210,9 +225,12 @@ class SetStyle(ToolBase):
                     "font_name, font_size (pt), bold, italic, color "
                     "('#RRGGBB'), parent_style. Paragraph styles also: "
                     "space_before, space_after (mm), line_spacing (%), "
-                    "align (left, center, right, justify). Page styles: "
+                    "align (left, center, right, justify), "
+                    "indent_before_text, indent_first_line (mm), "
+                    "same_style_no_space, activate_page. Page styles: "
                     "margin_top, margin_bottom, margin_left, margin_right "
-                    "(mm), orientation (portrait, landscape)."),
+                    "(mm), orientation (portrait, landscape). CellStyles: "
+                    "border, padding, cell_background."),
                 "properties": {
                     "font_name": {"type": "string"},
                     "font_size": {"type": "number"},
@@ -231,6 +249,37 @@ class SetStyle(ToolBase):
                     "margin_right": {"type": "number"},
                     "orientation": {"type": "string",
                                     "enum": ["portrait", "landscape"]},
+                    "indent_before_text": {"type": "number"},
+                    "indent_first_line": {"type": "number"},
+                    "same_style_no_space": {"type": "boolean"},
+                    "activate_page": {"type": "boolean"},
+                    "cell_background": {"type": "string"},
+                    "border": {
+                        "type": "object",
+                        "properties": {
+                            side: {
+                                "type": "object",
+                                "properties": {
+                                    "width_mm": {"type": "number"},
+                                    "color": {"type": "string"},
+                                    "line_style": {
+                                        "type": "string",
+                                        "enum": [
+                                            "none", "solid", "dotted",
+                                            "dashed", "double", "fine_dashed",
+                                            "dash_dot", "dash_dot_dot"],
+                                    },
+                                },
+                            } for side in ("top", "bottom", "left", "right")
+                        },
+                    },
+                    "padding": {
+                        "type": "object",
+                        "properties": {
+                            side: {"type": "number"}
+                            for side in ("top", "bottom", "left", "right")
+                        },
+                    },
                 },
             },
         },
@@ -274,8 +323,21 @@ class SetStyle(ToolBase):
                                    % (parent, family),
                         "retryable": False}
 
-        before = {name: sp.read_back(name, _get(style, prop))
-                  for name, prop, _ in changes}
+        grouped = {}
+        for name, prop, _ in changes:
+            grouped.setdefault(name, []).append(prop)
+
+        def read_values():
+            values = {}
+            for name, props in grouped.items():
+                if sp.is_multi(name):
+                    values[name] = sp.read_back(
+                        name, {prop: _get(style, prop) for prop in props})
+                else:
+                    values[name] = sp.read_back(name, _get(style, props[0]))
+            return values
+
+        before = read_values()
 
         failed = {}
         for name, prop, value in changes:
@@ -287,8 +349,7 @@ class SetStyle(ToolBase):
             except Exception as e:
                 failed[name] = str(e) or type(e).__name__
 
-        after = {name: sp.read_back(name, _get(style, prop))
-                 for name, prop, _ in changes}
+        after = read_values()
         result = {"status": "ok" if not failed else "error",
                   "style": style_name, "family": family,
                   "before": before, "after": after}

@@ -55,7 +55,7 @@ def test_rejects_bad_values_with_a_reason(props, message):
 
 def test_unknown_family_is_refused():
     with pytest.raises(sp.StyleValueError, match="family must be one of"):
-        sp.translate("CellStyles", {"font_name": "X"})
+        sp.translate("FrameStyles", {"font_name": "X"})
 
 
 class Enum:
@@ -79,6 +79,81 @@ class Spacing:
     ("align", 2, "justify"),            # Writer reads ParaAdjust as a short
     ("align", Enum("CENTER"), "center"),
     ("orientation", True, "landscape"),
+    ("indent_before_text", 751, 7.51),
+    ("indent_first_line", -751, -7.51),
+    ("same_style_no_space", True, True),
+    ("activate_page", False, False),
+    ("cell_background", 0x12AB34, "#12AB34"),
 ])
 def test_reads_back_in_readable_form(name, raw, readable):
     assert sp.read_back(name, raw) == readable
+
+
+def test_translates_new_paragraph_style_properties():
+    got = as_dict(sp.translate(sp.PARA, {
+        "indent_before_text": 7.51, "indent_first_line": -7.51,
+        "same_style_no_space": True, "activate_page": False}))
+    assert got["indent_before_text"] == ("ParaLeftMargin", 751)
+    assert got["indent_first_line"] == ("ParaFirstLineIndent", -751)
+    assert got["same_style_no_space"] == ("ParaContextMargin", True)
+    assert got["activate_page"] == ("ParaRegisterModeActive", False)
+
+
+def test_cell_style_border_padding_and_background_are_flattened():
+    changes = sp.translate(sp.CELL, {
+        "border": {"top": {"width_mm": 0.5, "color": "#ff0000",
+                           "line_style": "dashed"}},
+        "padding": {"top": 2, "left": 3},
+        "cell_background": "#12AB34"})
+    assert [(name, prop) for name, prop, _ in changes] == [
+        ("border", "TopBorder"),
+        ("cell_background", "BackColor"),
+        ("padding", "TopBorderDistance"),
+        ("padding", "LeftBorderDistance")]
+    values = {prop: value for _, prop, value in changes}
+    assert values["BackColor"] == 0x12AB34
+    assert values["TopBorderDistance"] == 200
+    assert values["LeftBorderDistance"] == 300
+    line = values["TopBorder"]
+    assert line[0] == "struct"
+    assert line[1] == "com.sun.star.table.BorderLine2"
+    assert line[2] == {"Color": 0xFF0000, "InnerLineWidth": 0,
+                       "OuterLineWidth": 50, "LineDistance": 0,
+                       "LineStyle": 2, "LineWidth": 50}
+
+
+def test_border_none_and_bad_cell_values():
+    changes = sp.translate(sp.CELL, {
+        "border": {"bottom": {"width_mm": 0}}})
+    assert changes[0][2][2]["LineStyle"] == 0x7FFF
+    for props in (
+            {"border": {"top": {"line_style": "wavy"}}},
+            {"border": {"middle": {"width_mm": 1}}},
+            {"border": "top"},
+            {"padding": {"top": -1}},
+            {"padding": {}},
+            {"cell_background": "red"}):
+        with pytest.raises(sp.StyleValueError):
+            sp.translate(sp.CELL, props)
+
+
+def test_new_properties_are_scoped_to_their_family():
+    with pytest.raises(sp.StyleValueError, match="not settable"):
+        sp.translate(sp.PARA, {"border": {}})
+    with pytest.raises(sp.StyleValueError, match="not settable"):
+        sp.translate(sp.CELL, {"indent_before_text": 1})
+    assert "border" in sp.allowed_for(sp.CELL)
+    assert "indent_first_line" in sp.allowed_for(sp.PARA)
+
+
+class BorderLine:
+    LineWidth = 50
+    Color = 0xFF0000
+    LineStyle = 2
+
+
+def test_reads_back_grouped_border_and_padding():
+    assert sp.read_back("border", {"TopBorder": BorderLine()})["top"] == {
+        "width_mm": 0.5, "color": "#FF0000", "line_style": "dashed"}
+    assert sp.read_back("padding", {"TopBorderDistance": 200}) == {
+        "top": 2.0}
