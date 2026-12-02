@@ -157,10 +157,22 @@ text_numbering_convert
 
 ### 2.5 `text_paragraph` untuk sel tabel
 
-`text_paragraph` saat ini hanya menerima indeks paragraf tubuh dokumen.
-Paragraf di dalam sel tabel belum bisa diakses lewat `paragraph_index`.
-Usulkan dukungan locator seperti `table_cell:Table2.A2` atau parameter
-`table` dan `cell`.
+**Status: sudah diimplementasikan** di `paragraph_support.py` dan
+`tools/paragraph.py`. `text_paragraph` kini menerima `table` + `cell` (alias
+`table_name`) dan `cell_paragraph` (0-based, default 0), atau locator
+`table_cell:Table2.A2`. Logika `read_paragraph` dan properti UNO tidak berubah;
+yang ditambahkan hanya resolusi target ke paragraf di dalam `XText` sel.
+Target sel tidak bisa digabung dengan `paragraph_index`/`paragraph_indices`.
+Smoke check `check_paragraph_cell` membaca properti paragraf sel langsung dari
+dokumen hidup lewat soket UNO.
+
+**Belum tercakup:** dukungan sel tabel ini **hanya untuk `text_paragraph`**.
+`text_numbering`, `text_numbering_convert`, dan `text_tab_stops` masih menyasar
+paragraf tubuh dokumen saja.
+
+Rencana awal: `text_paragraph` hanya menerima indeks paragraf tubuh dokumen,
+sehingga paragraf di dalam sel tabel belum bisa diakses lewat
+`paragraph_index`.
 
 ### 2.6 Properti gaya tambahan
 

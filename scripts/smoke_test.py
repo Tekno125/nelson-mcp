@@ -2376,6 +2376,94 @@ def check_table_text(h):
            "cell; absent text not retryable"
 
 
+def check_paragraph_cell(h):
+    """text_paragraph can target a paragraph inside a table cell."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>Body.</p><table><tr><td>A1</td><td>B1 first</td></tr></table>"))
+    listed = h.call("table_list")
+    if not listed.get("tables"):
+        raise Fail("no table was created: %s" % listed)
+    name = listed["tables"][0]["name"]
+
+    # doc_create can return before the new document is the active UNO
+    # component, so find the Writer document by enumeration instead.
+    find_doc = (
+        "e=desktop.getComponents().createEnumeration()\n"
+        "d=None\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
+        "   d=x; break\n"
+        " except Exception:\n"
+        "  pass\n")
+
+    # Add a second paragraph to A2 from outside Nelson.
+    added = h.uno_run(
+        find_doc +
+        "t=d.getTextTables().getByName(%r).getCellByName('B1')\n"
+        "x=t.getText(); c=x.createTextCursor(); c.gotoEnd(False)\n"
+        "x.insertControlCharacter(c, 0, False)\n"
+        "x.insertString(c, 'B1 second', False)\n"
+        "e=t.createEnumeration(); out=[]\n"
+        "while e.hasMoreElements(): out.append(e.nextElement().getString())\n"
+        "print(json.dumps(out))\n" % name)
+    if added is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if added != ["B1 first", "B1 second"]:
+        raise Fail("could not make two cell paragraphs: %s" % added)
+
+    result = h.call("text_paragraph", table=name, cell="B1",
+                    cell_paragraph=1,
+                    indent={"before_text": 7.51, "first_line": -7.51},
+                    spacing={"above": 4.9})
+    if result.get("status") != "ok" or result.get("count") != 1:
+        raise Fail("text_paragraph cell apply failed: %s" % result)
+    item = (result.get("paragraphs") or [{}])[0]
+    if (item.get("table") != name or item.get("cell") != "B1"
+            or item.get("cell_paragraph") != 1):
+        raise Fail("cell target was not reported: %s" % item)
+
+    # Read the live cell paragraphs over UNO, not the tool's own answer.
+    state = h.uno_run(
+        find_doc +
+        "t=d.getTextTables().getByName(%r).getCellByName('B1')\n"
+        "e=t.createEnumeration(); out=[]\n"
+        "while e.hasMoreElements():\n"
+        " p=e.nextElement()\n"
+        " out.append([p.getString(), p.getPropertyValue('ParaLeftMargin'),"
+        " p.getPropertyValue('ParaFirstLineIndent'),"
+        " p.getPropertyValue('ParaTopMargin')])\n"
+        "print(json.dumps(out))\n" % name)
+    if state is None:
+        return "SKIPPED — uno module unavailable for the out-of-band check"
+    if len(state) != 2 or state[0][0] != "B1 first" or state[1][0] != "B1 second":
+        raise Fail("cell paragraphs changed unexpectedly: %s" % state)
+    if any(state[0][1:]):
+        raise Fail("the wrong cell paragraph was edited: %s" % state)
+    for got, want in zip(state[1][1:], (751, -751, 490)):
+        if abs(got - want) > 5:
+            raise Fail("Para properties in the live cell: %s" % state)
+
+    via_locator = h.call("text_paragraph",
+                         locator="table_cell:%s.B1" % name, action="get")
+    if ((via_locator.get("paragraphs") or [{}])[0].get("cell") != "B1"
+            or (via_locator.get("paragraphs") or [{}])[0].get("before")
+            != (via_locator.get("paragraphs") or [{}])[0].get("after")):
+        raise Fail("table_cell locator did not read the cell: %s" % via_locator)
+    for bad, word in (
+            ({"table": name, "cell": "Z9"}, "Cell"),
+            ({"table": name, "cell": "B1", "cell_paragraph": 9}, "out of range"),
+            ({"table": name, "cell": "B1", "paragraph_index": 0},
+             "cannot be combined")):
+        refused = h.call("text_paragraph", **bad)
+        if refused.get("status") == "ok" or word not in json.dumps(refused):
+            raise Fail("a bad cell target was not refused: %s" % refused)
+    return "cell paragraph edited; UNO saw the indents; locator and validation work"
+
+
 def check_review_changes(h):
     """Tracked changes can be read and paged; page count is known (#2636).
 
@@ -2665,6 +2753,7 @@ CHECKS = [
     ("planning sheet (#2632)", check_planning_sheet),
     ("chart legend and params (#2641)", check_chart_legend_and_params),
     ("text in tables (#2637)", check_table_text),
+    ("paragraph in table cell", check_paragraph_cell),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

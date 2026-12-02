@@ -45,6 +45,30 @@ TARGET_PARAMETERS = {
     },
 }
 
+# Only tools that opt in (currently text_paragraph) advertise these. Other
+# target-accepting tools still work on body paragraphs only.
+CELL_TARGET_PARAMETERS = {
+    "table": {
+        "type": "string",
+        "description": (
+            "Writer table name for a cell target, e.g. 'Table2'. "
+            "Alias: table_name. Cannot be combined with paragraph indices."),
+    },
+    "table_name": {
+        "type": "string",
+        "description": "Alias of 'table'.",
+    },
+    "cell": {
+        "type": "string",
+        "description": "Cell reference in the table, e.g. 'A1' or 'B2'.",
+    },
+    "cell_paragraph": {
+        "type": "integer",
+        "description": (
+            "Which paragraph inside the cell to target (0-based, default 0)."),
+    },
+}
+
 
 def mm_to_hmm(value):
     return int(round(float(value) * 100))
@@ -108,6 +132,93 @@ def is_paragraph(element):
         return element.getPropertySetInfo().hasPropertyByName("ParaStyleName")
     except Exception:
         return False
+
+
+def parse_table_cell_locator(locator):
+    """Parse 'table_cell:Table2.A2' into ('Table2', 'A2')."""
+    if not isinstance(locator, str):
+        raise ValueError("locator must be a string.")
+    prefix, sep, value = locator.partition(":")
+    if not sep or prefix.casefold() != "table_cell":
+        raise ValueError("not a table_cell locator.")
+    table, dot, cell = value.rpartition(".")
+    if not dot or not table or not cell:
+        raise ValueError(
+            "table_cell locator must be 'table_cell:TABLE.CELL', e.g. "
+            "'table_cell:Table2.A2'.")
+    return table, cell
+
+
+def resolve_cell_target(ctx, table_name, cell_name, cell_paragraph=0):
+    """Resolve a table/cell/paragraph triple to a UNO paragraph.
+
+    Returns a dict with the paragraph and the resolved names, so callers can
+    report exactly what they edited (table and cell names are matched
+    case-insensitively). Raises ValueError for every bad target before any
+    edit.
+    """
+    try:
+        tables = ctx.doc.getTextTables()
+        table_names = list(tables.getElementNames())
+    except Exception as e:
+        raise ValueError("Document has no accessible tables: %s" % e)
+
+    resolved_table = next(
+        (n for n in table_names if n == table_name), None)
+    if resolved_table is None:
+        resolved_table = next(
+            (n for n in table_names
+             if n.casefold() == str(table_name).casefold()), None)
+    if resolved_table is None:
+        raise ValueError(
+            "Table '%s' not found. Available tables: %s"
+            % (table_name, ", ".join(table_names) or "(none)"))
+
+    table = tables.getByName(resolved_table)
+    try:
+        cell_names = list(table.getCellNames())
+    except Exception:
+        cell_names = []
+    resolved_cell = next((n for n in cell_names if n == cell_name), None)
+    if resolved_cell is None:
+        resolved_cell = next(
+            (n for n in cell_names
+             if n.casefold() == str(cell_name).casefold()), None)
+    if resolved_cell is None:
+        raise ValueError(
+            "Cell '%s' not found in table '%s'. Available cells: %s"
+            % (cell_name, resolved_table, ", ".join(cell_names) or "(none)"))
+
+    cell = table.getCellByName(resolved_cell)
+    if cell is None:
+        raise ValueError("Cell '%s' could not be opened." % resolved_cell)
+    try:
+        enumeration = cell.createEnumeration()
+        paragraphs = []
+        while enumeration.hasMoreElements():
+            element = enumeration.nextElement()
+            if is_paragraph(element):
+                paragraphs.append(element)
+    except Exception as e:
+        raise ValueError(
+            "Cannot read paragraphs in cell '%s': %s" % (resolved_cell, e))
+
+    if isinstance(cell_paragraph, bool):
+        raise ValueError("cell_paragraph must be an integer (0-based).")
+    try:
+        index = int(cell_paragraph)
+    except (TypeError, ValueError):
+        raise ValueError("cell_paragraph must be an integer (0-based).")
+    if index < 0 or index >= len(paragraphs):
+        raise ValueError(
+            "cell_paragraph %d is out of range: %d paragraph(s) in cell '%s'."
+            % (index, len(paragraphs), resolved_cell))
+    return {
+        "paragraph": paragraphs[index],
+        "table": resolved_table,
+        "cell": resolved_cell,
+        "cell_paragraph": index,
+    }
 
 
 def property_value(paragraph, name):

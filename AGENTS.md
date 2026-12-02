@@ -14,7 +14,11 @@ the README License section — do not remove the MPL 2.0 terms.
 `plugin/modules/writer/tools/numbering.py` adds `text_numbering` (apply/remove/get
 list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
 `NumberingStartValue`, `ParaIsNumberingRestart`); `tools/paragraph.py` adds
-`text_paragraph` (combined Indents & Spacing in mm, alias `text_indent`);
+`text_paragraph` (combined Indents & Spacing in mm, alias `text_indent`;
+  body paragraphs or a table cell via `table`/`cell`/`cell_paragraph` or a
+  `table_cell:Table2.A2` locator. Cell targeting is only in this tool:
+  `text_numbering`, `text_numbering_convert` and `text_tab_stops` still take
+  body paragraphs only);
 `tools/table_border.py` adds `table_border` (TableBorder2/BorderLine2 and cell
 padding); `tools/tab_stops.py` adds `text_tab_stops` (ParaTabStops via
 `uno.Any("[]com.sun.star.style.TabStop", ...)`, one paragraph per call, 0-based
@@ -27,7 +31,7 @@ numbering in one tool call / one undo step). Shared UNO helpers moved to
 `plugin/modules/writer/paragraph_support.py`.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
-`tests/test_numbering_convert_tools.py`,
+`tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch

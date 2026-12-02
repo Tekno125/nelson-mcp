@@ -3,9 +3,66 @@
 
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
-    INDENT_FIELDS, SPACING_FIELDS, TARGET_PARAMETERS, flag_fields,
-    get_paragraph, is_paragraph, length_fields, line_spacing_change,
-    read_paragraph, target_indices)
+    CELL_TARGET_PARAMETERS, INDENT_FIELDS, SPACING_FIELDS,
+    TARGET_PARAMETERS, flag_fields, get_paragraph, is_paragraph,
+    length_fields, line_spacing_change, parse_table_cell_locator,
+    read_paragraph, resolve_cell_target, target_indices)
+
+
+def _resolve_targets(ctx, kwargs):
+    """Return [(label, paragraph)] for body or cell targets, or None.
+
+    A cell target is either table + cell (+ cell_paragraph) or a
+    'table_cell:TABLE.CELL' locator. It cannot be mixed with body indices;
+    a table or cell given alone is an error rather than a guess.
+    """
+    locator = kwargs.get("locator")
+    is_cell_locator = (
+        isinstance(locator, str)
+        and locator.partition(":")[0].casefold() == "table_cell")
+    table = kwargs.get("table") or kwargs.get("table_name")
+    cell = kwargs.get("cell")
+
+    if is_cell_locator:
+        located_table, located_cell = parse_table_cell_locator(locator)
+        if table and table.casefold() != located_table.casefold():
+            raise ValueError("Conflicting table names in locator and 'table'.")
+        if cell and cell.casefold() != located_cell.casefold():
+            raise ValueError("Conflicting cell names in locator and 'cell'.")
+        table, cell = located_table, located_cell
+
+    if table or cell or is_cell_locator:
+        if (kwargs.get("paragraph_indices")
+                or kwargs.get("paragraph_index") is not None):
+            raise ValueError(
+                "A cell target cannot be combined with paragraph_index or "
+                "paragraph_indices.")
+        if not table or not cell:
+            raise ValueError(
+                "Provide both table and cell, e.g. table='Table2', "
+                "cell='A2'.")
+        info = resolve_cell_target(
+            ctx, table, cell, kwargs.get("cell_paragraph", 0))
+        if not is_paragraph(info["paragraph"]):
+            raise ValueError(
+                "Cell '%s' does not contain a paragraph." % info["cell"])
+        label = {key: info[key]
+                 for key in ("table", "cell", "cell_paragraph")}
+        return [(label, info["paragraph"])]
+
+    indices = target_indices(kwargs, ctx)
+    if not indices:
+        return None
+    targets = []
+    for index in indices:
+        paragraph = get_paragraph(ctx, index)
+        if paragraph is None:
+            raise ValueError("Paragraph %d not found." % index)
+        if not is_paragraph(paragraph):
+            raise ValueError(
+                "Locator points to a non-paragraph object at index %d." % index)
+        targets.append(({"paragraph_index": index}, paragraph))
+    return targets
 
 
 class TextParagraph(ToolBase):
@@ -22,12 +79,18 @@ class TextParagraph(ToolBase):
         "at_least/leading/fixed. Do not supply value together with a preset "
         "mode (single, 1.15, 1.5, double) — those modes already define the "
         "height and the call will be rejected. action 'get' reports all "
-        "current values. Use paragraph_index, paragraph_indices or locator."
+        "current values. Use paragraph_index, paragraph_indices or locator "
+        "for body text, or table + cell (+ cell_paragraph, 0-based) / "
+        "locator 'table_cell:Table2.A2' for a paragraph inside a table cell. "
+        "Cell targeting is supported by text_paragraph only: text_numbering, "
+        "text_numbering_convert and text_tab_stops still target body "
+        "paragraphs only."
     )
     parameters = {
         "type": "object",
         "properties": {
             **TARGET_PARAMETERS,
+            **CELL_TARGET_PARAMETERS,
             "action": {
                 "type": "string",
                 "enum": ["apply", "get"],
@@ -83,13 +146,13 @@ class TextParagraph(ToolBase):
     def execute(self, ctx, **kwargs):
         action = kwargs.get("action", "apply")
         try:
-            indices = target_indices(kwargs, ctx)
-        except ValueError as e:
+            targets = _resolve_targets(ctx, kwargs)
+        except (ValueError, TypeError) as e:
             return {"status": "error", "message": str(e), "retryable": False}
-        if not indices:
+        if not targets:
             return {"status": "error",
-                    "message": "Provide locator, paragraph_index or "
-                               "paragraph_indices."}
+                    "message": "Provide locator, paragraph_index, "
+                               "paragraph_indices or a cell target."}
 
         indent = kwargs.get("indent") or {}
         spacing = kwargs.get("spacing") or {}
@@ -105,15 +168,7 @@ class TextParagraph(ToolBase):
                                "spacing or line_spacing."}
 
         pending = []
-        for index in indices:
-            paragraph = get_paragraph(ctx, index)
-            if paragraph is None:
-                return {"status": "error",
-                        "message": "Paragraph %d not found." % index}
-            if not is_paragraph(paragraph):
-                return {"status": "error", "retryable": False,
-                        "message": "Locator points to a non-paragraph object "
-                                   "at index %d." % index}
+        for label, paragraph in targets:
             before = read_paragraph(paragraph)
             changes = []
             try:
@@ -135,15 +190,15 @@ class TextParagraph(ToolBase):
                 if "activate_page" in line:
                     changes.append(("ParaRegisterModeActive",
                                     bool(line["activate_page"])))
-            pending.append((index, paragraph, before, changes))
+            pending.append((label, paragraph, before, changes))
 
         results = []
-        for index, paragraph, before, changes in pending:
+        for label, paragraph, before, changes in pending:
             if action == "apply":
                 for prop, value in changes:
                     paragraph.setPropertyValue(prop, value)
             results.append({
-                "paragraph_index": index,
+                **label,
                 "before": before,
                 "after": read_paragraph(paragraph),
             })
