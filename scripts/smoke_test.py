@@ -2564,6 +2564,80 @@ def check_paragraph_cell(h):
     return "cell paragraph edited; UNO saw the indents; locator and validation work"
 
 
+def check_table_get_vertical(h):
+    """table_set writes cell VertOrient; table_get reads the table back."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>Body.</p><table><tr><td>A1</td><td>B1</td></tr>"
+        "<tr><td>A2</td><td>B2</td></tr></table>"))
+    listed = h.call("table_list")
+    if not listed.get("tables"):
+        raise Fail("no table was created: %s" % listed)
+    name = listed["tables"][0]["name"]
+
+    before = h.call("table_get", table_name=name)
+    if (before.get("status") != "ok" or before.get("rows") != 2
+            or before.get("cols") != 2):
+        raise Fail("table_get did not read the shape: %s" % before)
+
+    applied = h.call("table_set", table_name=name, vertical="center",
+                     alignment="center", bg_color="#FFFF00",
+                     repeat_header=True)
+    if (applied.get("status") != "ok" or "vertical" not in applied.get(
+            "updated", []) or applied.get("vertical_cells") != 4):
+        raise Fail("table_set vertical failed: %s" % applied)
+
+    got = h.call("table_get", table_name=name, include_cells=True)
+    if got.get("status") != "ok":
+        raise Fail("table_get failed: %s" % got)
+    layout = got.get("layout") or {}
+    if (layout.get("alignment") != "center"
+            or layout.get("bg_color") != "#FFFF00"
+            or layout.get("repeat_header") is not True
+            or layout.get("width_mm", 0) <= 0):
+        raise Fail("table_get layout is wrong: %s" % layout)
+    if (got.get("vertical") != "center" or got.get("vertical_cells") != 4
+            or len(got.get("cells", [])) != 4
+            or any(c.get("vertical") != "center" for c in got["cells"])):
+        raise Fail("table_get did not read back vertical alignment: %s" % got)
+
+    # Read the live cells from outside Nelson, not from the tool's answer.
+    find_doc = (
+        "e=desktop.getComponents().createEnumeration()\n"
+        "d=None\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
+        "   d=x; break\n"
+        " except Exception:\n"
+        "  pass\n")
+    query = (
+        find_doc +
+        "t=d.getTextTables().getByName(%r)\n"
+        "out=[t.getCellByName(n).getPropertyValue('VertOrient') "
+        "for n in t.getCellNames()]\n"
+        "print(json.dumps(out))\n" % name)
+    live = h.uno_run(query)
+    if live is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if sorted(live) != [2, 2, 2, 2]:
+        raise Fail("UNO saw VertOrient %s, expected all 2 (CENTER)" % live)
+
+    bad = h.call("table_set", table_name=name, vertical="middle")
+    if bad.get("status") == "ok" or "vertical" not in json.dumps(bad):
+        raise Fail("an invalid vertical alignment was not refused: %s" % bad)
+
+    h.call("table_set", table_name=name, vertical="bottom")
+    again = h.uno_run(query)
+    if again is None or sorted(again) != [3, 3, 3, 3]:
+        raise Fail("UNO saw VertOrient %s after bottom" % again)
+    if h.call("table_get", table_name=name).get("vertical") != "bottom":
+        raise Fail("table_get did not report bottom")
+    return "shape/layout read back; VertOrient 2 then 3 seen by UNO; bad value refused"
+
+
 def check_review_changes(h):
     """Tracked changes can be read and paged; page count is known (#2636).
 
@@ -2854,6 +2928,7 @@ CHECKS = [
     ("chart legend and params (#2641)", check_chart_legend_and_params),
     ("text in tables (#2637)", check_table_text),
     ("paragraph in table cell", check_paragraph_cell),
+    ("table get/vertical", check_table_get_vertical),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

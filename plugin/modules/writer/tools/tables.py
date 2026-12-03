@@ -353,8 +353,9 @@ class SetTableProperties(ToolBase):
     intent = "edit"
     description = (
         "Set layout properties on a Writer table: width, alignment, "
-        "equal-width columns, repeat header row, background color. "
-        "Use equal_columns=true to make all columns the same width."
+        "equal-width columns, repeat header row, background color, and "
+        "vertical alignment of every cell. Use equal_columns=true to make "
+        "all columns the same width."
     )
     parameters = {
         "type": "object",
@@ -395,6 +396,14 @@ class SetTableProperties(ToolBase):
             "bg_color": {
                 "type": "string",
                 "description": "Background color as hex (#RRGGBB) or name.",
+            },
+            "vertical": {
+                "type": "string",
+                "enum": ["top", "center", "bottom"],
+                "description": (
+                    "Vertical alignment applied to every cell "
+                    "(com.sun.star.text.VertOrientation)."
+                ),
             },
         },
         "required": ["table_name"],
@@ -486,7 +495,21 @@ class SetTableProperties(ToolBase):
                 table.setPropertyValue("BackColor", color_val)
                 updated.append("bg_color")
 
-        return {"status": "ok", "table_name": table_name, "updated": updated}
+        # Vertical cell alignment
+        vertical = kwargs.get("vertical")
+        vertical_cells = 0
+        if vertical is not None:
+            value = vertical_orient(vertical)
+            for cell_name in table.getCellNames():
+                table.getCellByName(cell_name).setPropertyValue(
+                    "VertOrient", value)
+                vertical_cells += 1
+            updated.append("vertical")
+
+        result = {"status": "ok", "table_name": table_name, "updated": updated}
+        if vertical is not None:
+            result["vertical_cells"] = vertical_cells
+        return result
 
 
 # ------------------------------------------------------------------
@@ -668,6 +691,34 @@ class WriteTableRow(ToolBase):
 # ------------------------------------------------------------------
 
 _CELL_ROW = re.compile(r"^[A-Za-z]+(\d+)")
+
+# Vertical alignment of table cells: readable name -> VertOrientation suffix
+# and the numeric fallback used when UNO constants are unavailable.
+VERTICAL_ALIGN = {"top": "TOP", "center": "CENTER", "bottom": "BOTTOM"}
+VERTICAL_FALLBACK = {"top": 1, "center": 2, "bottom": 3}
+
+
+def vertical_orient(name, factory=None):
+    """Return the UNO VertOrientation for a readable alignment name.
+
+    ``factory`` is injectable so this can be tested without a running
+    LibreOffice. Constants come from UNO (as in numbering_position.py); the
+    documented numbers are only a fallback.
+    """
+    suffix = VERTICAL_ALIGN.get(name)
+    if suffix is None:
+        raise ValueError("vertical must be one of %s."
+                         % ", ".join(VERTICAL_ALIGN))
+    if factory is None:
+        try:
+            import uno
+            factory = uno.getConstantByName
+        except ImportError:
+            return VERTICAL_FALLBACK[name]
+    try:
+        return factory("com.sun.star.text.VertOrientation." + suffix)
+    except Exception:
+        return VERTICAL_FALLBACK[name]
 
 
 def group_cell_names(names):

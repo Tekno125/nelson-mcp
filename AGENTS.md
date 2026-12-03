@@ -34,6 +34,11 @@ numbering in one tool call / one undo step). Shared UNO helpers moved to
 `activate_page`) and CellStyles `border`/`padding`/`cell_background`; one
 readable name may map to several UNO properties (`MULTI`). `style_list` touches
 every family once because Writer creates `CellStyles` lazily.
+`table_set` also accepts `vertical: top|center|bottom` and writes cell
+`VertOrient` (UNO constants with documented fallback). New tool
+`tools/table_get.py` reports a table's shape and layout plus per-cell vertical
+alignment (`include_cells=true`); borders/padding stay in
+`table_border(action="get")` — do not merge the two.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it
@@ -41,7 +46,7 @@ never merges, rebases or pushes, and old issues stay open.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
-`tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
+`tests/test_table_get_tools.py`, `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch
 units anywhere.

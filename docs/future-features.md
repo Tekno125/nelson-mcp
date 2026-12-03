@@ -222,15 +222,26 @@ Jangan menyunting XML tabel secara langsung.
 
 ### 2.8 Alignment vertikal sel tabel
 
-Alignment horizontal tabel sudah ada di `table_set` (`left | center | right |
-full`), tetapi alignment vertikal per sel — **atas / tengah / bawah** — belum
-ada.
+**Status: sudah diimplementasikan.** `table_set` menerima parameter
+`vertical: top | center | bottom` dan menulis properti `VertOrient` ke semua
+sel. Konstanta diambil lewat `uno.getConstantByName` dari
+`com.sun.star.text.VertOrientation` (`TOP=1`, `CENTER=2`, `BOTTOM=3`), dengan
+angka yang terdokumentasi sebagai fallback. Nilai di luar enum ditolak oleh
+skema tool.
 
-Usulan: tambahkan `table_align` atau perluas `table_set` dengan parameter
-`vertical: top | center | bottom`, diterapkan ke semua sel.
+Tool baru `table_get` (`tools/table_get.py`, header Apache-2.0 Tekno125)
+membaca balik bentuk dan layout tabel: jumlah baris/kolom, `cell_names` untuk
+tabel irregular, `width_mm`, alignment horizontal, `repeat_header`,
+`header_rows`, `bg_color`, serta ringkasan alignment vertikal
+(`top | center | bottom | mixed`). `include_cells=true` menambahkan daftar
+`{cell, vertical}` per sel. Tool ini **tidak** menggabungkan garis tepi dan
+bantalan — untuk itu tetap pakai `table_border(action="get")`.
 
-Implementasi UNO: properti sel `VertOrient` dengan konstanta
-`TOP=1`, `CENTER=2`, `BOTTOM=3` dari `com.sun.star.text.VertOrientation`.
+Smoke check `check_table_get_vertical` menulis lewat `table_set`, membaca
+lewat `table_get`, dan memverifikasi `VertOrient` tiap sel langsung dari
+dokumen hidup lewat soket UNO (2 untuk `center`, 3 untuk `bottom`).
+Rencana awal: tambahkan `table_align` atau perluas `table_set` dengan
+parameter `vertical`, diterapkan ke semua sel.
 
 ### 2.9 Merge dan split sel tabel
 
