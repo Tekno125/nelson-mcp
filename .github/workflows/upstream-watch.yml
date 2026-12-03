@@ -1,0 +1,125 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
+# Watch quazardous/nelson-mcp for commits that are not in this fork yet.
+# This only reports: it never merges, rebases or pushes. A new issue is opened
+# for each batch of new upstream commits and assigned to the fork owner, so a
+# GitHub notification (and email, when enabled) reaches the maintainer.
+# Old issues are deliberately left open.
+
+name: Upstream watch
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: true
+
+on:
+  schedule:
+    - cron: '0 6 * * *'   # every day at 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork with full history
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/quazardous/nelson-mcp.git \
+            || git remote set-url upstream https://github.com/quazardous/nelson-mcp.git
+          git fetch upstream --tags --quiet
+
+      - name: Report new upstream commits
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { execSync } = require('child_process');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const label = 'upstream';
+            const marker = /last-reported:\s*([0-9a-f]{7,40})/i;
+
+            const run = (cmd) => execSync(cmd, {
+              encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+            }).trim();
+
+            // The newest issue carries the last SHA we already told the
+            // maintainer about. Without this marker a daily run would open
+            // the same issue again and again.
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'all', labels: label,
+              sort: 'created_at', direction: 'desc', per_page: 100
+            });
+            let lastSha = null;
+            for (const issue of issues) {
+              const found = (issue.body || '').match(marker);
+              if (found) { lastSha = found[1]; break; }
+            }
+
+            let commits = '';
+            const range = lastSha
+              ? `${lastSha}..upstream/main`
+              : 'origin/main..upstream/main';
+            try {
+              commits = run(
+                `git log --no-merges --pretty=format:'%h|%ad|%s' ` +
+                `--date=short ${range}`);
+            } catch (error) {
+              // An upstream force-push can make the stored SHA unusable.
+              // Fall back to comparing against the fork's own main.
+              commits = run(
+                `git log --no-merges --pretty=format:'%h|%ad|%s' ` +
+                `--date=short origin/main..upstream/main`);
+            }
+
+            const lines = commits.split('\n')
+              .map(line => line.trim()).filter(Boolean);
+            if (!lines.length) {
+              core.info('No new upstream commits to report.');
+              return;
+            }
+
+            const head = run('git rev-parse upstream/main');
+            const bullets = lines.map(line => {
+              const [hash, date, subject] = line.split('|');
+              return `- \`${hash}\` — ${date} — ${subject}`;
+            }).join('\n');
+
+            try {
+              await github.rest.issues.createLabel({
+                owner, repo, name: label, color: '0E8A16',
+                description: 'New commits in the upstream Nelson repo'
+              });
+            } catch (error) {
+              if (error.status !== 422) throw error;  // already exists
+            }
+
+            const issue = await github.rest.issues.create({
+              owner, repo,
+              title: `Upstream nelson-mcp: ${lines.length} new commit` +
+                     (lines.length === 1 ? '' : 's'),
+              body: [
+                `Upstream \`quazardous/nelson-mcp\` has **${lines.length} ` +
+                  `new commit${lines.length === 1 ? '' : 's'}** that are not ` +
+                  `in this fork yet.`,
+                '',
+                bullets,
+                '',
+                `last-reported: ${head}`,
+                '',
+                'This is a notification only: nothing was merged or pushed. ' +
+                'Review before pulling.'
+              ].join('\n'),
+              labels: [label],
+              assignees: ['Tekno125']
+            });
+            core.info(`Opened issue #${issue.data.number}`);

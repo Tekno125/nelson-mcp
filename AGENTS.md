@@ -34,6 +34,10 @@ numbering in one tool call / one undo step). Shared UNO helpers moved to
 `activate_page`) and CellStyles `border`/`padding`/`cell_background`; one
 readable name may map to several UNO properties (`MULTI`). `style_list` touches
 every family once because Writer creates `CellStyles` lazily.
+`.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
+against the last SHA recorded in an `upstream`-labelled issue, and opens a new
+assigned issue for each batch of new upstream commits. It only reports: it
+never merges, rebases or pushes, and old issues stay open.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
