@@ -43,6 +43,14 @@ alignment (`include_cells=true`); borders/padding stay in
 with `at_index` or a `cell` name; `group_cell_names` resolves cell targets so
 merged/split cells do not shift the index. Without `position`, old `at_index`
 behaviour is unchanged.
+`tools/table_cells.py` adds `table_cells` (merge/split via
+`XTextTableCursor.mergeRange()`/`splitRange()`): target with `cells` **or**
+`range`, strict rectangular validation (dotted names from earlier split/merge
+are refused), `direction=horizontal|vertical` follows the Writer dialog
+(horizontal adds rows, vertical adds columns — IDL prose says the opposite,
+but C++ source and the smoke check prove it). Equal proportions is skipped in
+v1; the response carries `cells_before`/`cells_after`/`added`/`removed` instead
+of guessed names.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it
@@ -51,6 +59,7 @@ Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
 `tests/test_table_get_tools.py`, `tests/test_table_structure_tools.py`,
+`tests/test_table_cells_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch

@@ -245,27 +245,58 @@ parameter `vertical`, diterapkan ke semua sel.
 
 ### 2.9 Merge dan split sel tabel
 
-**Status: belum ada tool.** `table_structure` hanya menambah/menghapus baris
-atau kolom.
-
-Usulan tool `table_cells`:
+**Status: sudah diimplementasikan.** Tool baru `table_cells`
+(`tools/table_cells.py`, header Apache-2.0 Tekno125) menangani merge dan split;
+`table_structure` tetap hanya menambah/menghapus baris atau kolom.
 
 ```
 table_cells
 ├─ table_name
 ├─ action: merge | split
-├─ cells: ["A1", "B1"] atau range: "A1:B2"
-├─ count: jumlah pecahan untuk split (default: 2)
-└─ direction: horizontal | vertical
+├─ cells: ["A1", "B1"] atau range: "A1:B2" (persis satu, tidak boleh keduanya)
+├─ count: jumlah pecahan untuk split (default: 2, 2..20; hanya untuk split)
+└─ direction: horizontal | vertical (wajib untuk split)
 ```
 
 Pembagian tanggung jawab: Writer/UNO menangani perubahan struktur dan nama sel
 turunan lewat `XTextTableCursor.mergeRange()` dan `splitRange(nCount,
-bHorizontal)`. Kode kita memilih dan memvalidasi rentang (harus rectangular),
-mengulang per tabel bila beberapa tabel terlibat, lalu mengembalikan nama sel
-hasil. Opsi **Into equal proportions** pada dialog tidak tersedia langsung di
-`splitRange`; perlu diuji atau diterapkan lewat penyesuaian lebar/tinggi setelah
-split.
+bHorizontal)`. Kode kita memilih dan memvalidasi rentang, lalu mengembalikan
+`cells_before`, `cells_after`, `added`, dan `removed` dari `getCellNames()`
+(nama hasil split tidak di-hardcode).
+
+Validasi ketat: semua sel harus ada di tabel dan himpunannya tepat membentuk
+kotak; celah, bentuk L, dan nama sel hasil split/merge yang bertitik
+(mis. `B2.1.1`) ditolak dengan kode `cell_not_found` atau `non_rectangular`.
+`count`/`direction` ditolak untuk `merge`; `range` dan `cells` tidak boleh
+digabung. Sebelum mutasi, `cursor.getRangeName()` harus sama dengan
+`<kiri-atas>:<kanan-bawah>`, supaya `mergeRange()` tidak salah sasaran.
+
+Arah `direction` mengikuti dialog **Split Cells** di Writer: `horizontal`
+memotong melintang sehingga menambah **baris**, `vertical` menambah **kolom**.
+Ini juga sesuai implementasi LibreOffice: `SwXTextTableCursor::splitRange()`
+melempar `!Horizontal` sebagai `bVert` ke `SwDoc::SplitTable()`; `bVert=true`
+memanggil `SplitCol`, `!bVert` memanggil `SplitRow`. Perlu dicatat bahwa prosa
+di `XTextTableCursor.idl` menyatakan sebaliknya — help dialog dan source C++
+yang dipakai, lalu dibuktikan oleh smoke check terhadap dokumen hidup.
+
+Opsi **Into equal proportions** pada dialog tidak tersedia lewat
+`splitRange()` (flag `bSameHeight` tidak diekspos; `TableColumnSeparators`
+juga hanya valid bila semua baris berstruktur sama), jadi **sengaja tidak
+diimplementasikan di v1**. Respons split memuat `note` yang menjelaskan hal ini.
+
+Unit test: `tests/test_table_cells_tools.py`. Smoke check
+`check_table_cells_merge_split` memverifikasi dari soket UNO bahwa merge
+mengurangi jumlah nama sel dan mempertahankan kedua teks, split horizontal
+menambah baris, split vertikal menambah sel di baris yang ditarget, tabel
+irregular masih bisa ditarget `table_structure`, dan rentang tidak valid
+ditolak. Jumlah baris/kolom yang bertambah tidak di-hardcode:
+`splitRange(count)` membuat `count` pecahan, dan `getColumns()` pada tabel
+irregular tetap menghitung baris pertama (jadi check membandingkan nama sel,
+bukan `getColumns()`).
+
+Rencana awal (dipertahankan sebagai catatan): `mengulang per tabel bila beberapa
+tabel terlibat` belum didukung — satu panggilan `table_cells` menarget satu
+tabel.
 
 ### 2.10 Posisi sisipan baris dan kolom
 

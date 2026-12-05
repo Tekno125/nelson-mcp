@@ -2704,6 +2704,133 @@ def check_table_structure_position(h):
     return "row below, column after A1; 3x3 seen by UNO; bad combinations refused"
 
 
+def check_table_cells_merge_split(h):
+    """table_cells merges/splits cells; UNO sees the shape, not the tool."""
+    find_doc = (
+        "e=desktop.getComponents().createEnumeration()\n"
+        "d=None\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
+        "   d=x; break\n"
+        " except Exception:\n"
+        "  pass\n")
+
+    def new_table(rows):
+        h.reset()
+        h.call("doc_create", doc_type="writer")
+        cells = "".join("<tr>%s</tr>" % "".join(
+            "<td>%s%d</td>" % (chr(ord("A") + col), row + 1)
+            for col in range(2)) for row in range(rows))
+        h.call("text_apply_range", target="full", content=(
+            "<p>Body.</p><table>%s</table>" % cells))
+        listed = h.call("table_list")
+        if not listed.get("tables"):
+            raise Fail("no table was created: %s" % listed)
+        return listed["tables"][0]["name"]
+
+    def snapshot(name):
+        return h.uno_run(
+            find_doc + "t=d.getTextTables().getByName(%r)\n"
+            "n=list(t.getCellNames())\n"
+            "print(json.dumps({'names':n,'rows':t.getRows().getCount(),"
+            "'cols':t.getColumns().getCount(),"
+            "'texts':[t.getCellByName(x).getString() for x in n]}))\n" % name)
+
+    # Merge A1:B1. The cell count must drop and both texts must survive.
+    name = new_table(3)
+    before = snapshot(name)
+    if before is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if before["rows"] != 3 or len(before["names"]) != 6:
+        raise Fail("the starting table is not 3x2: %s" % before)
+    merged = h.call("table_cells", table_name=name, action="merge",
+                    cells=["A1", "B1"])
+    if merged.get("status") != "ok":
+        raise Fail("merge failed: %s" % merged)
+    after_merge = snapshot(name)
+    if after_merge is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if len(after_merge["names"]) != 5:
+        raise Fail("UNO saw %d cell names after merge, expected 5: %s"
+                   % (len(after_merge["names"]), after_merge))
+    if not any("A1" in (text or "") and "B1" in (text or "")
+               for text in after_merge["texts"]):
+        raise Fail("merged cell lost the original text: %s"
+                   % after_merge["texts"])
+    irregular = h.call("table_list", table_name=name)
+    if irregular.get("irregular") is not True:
+        raise Fail("merged table was not reported as irregular: %s" % irregular)
+    # Existing row/column targeting must still work on an irregular table (#45).
+    added = h.call("table_structure", table_name=name, action="add",
+                   axis="rows", cell="A2")
+    if added.get("status") != "ok":
+        raise Fail("table_structure broke after a merge: %s" % added)
+
+    # Direction follows the Writer dialog: horizontal adds rows, vertical adds
+    # columns. The IDL prose says the opposite, so prove it against UNO.
+    name = new_table(2)
+    before = snapshot(name)
+    if before is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    split_h = h.call("table_cells", table_name=name, action="split",
+                     cells=["A1"], count=2, direction="horizontal")
+    if split_h.get("status") != "ok":
+        raise Fail("horizontal split failed: %s" % split_h)
+    after_h = snapshot(name)
+    if after_h is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # Writer's splitRange(count) makes `count` pieces out of the selected cell;
+    # the surrounding row may be re-counted too, so do not assert +1 exactly.
+    # The invariant that matters is: rows grow, columns do not.
+    if (after_h["rows"] <= before["rows"]
+            or after_h["cols"] != before["cols"]):
+        raise Fail("horizontal split did not add rows (before=%s/%s, "
+                   "after=%s/%s) — check split_direction_to_uno() and the docs"
+                   % (before["rows"], before["cols"],
+                      after_h["rows"], after_h["cols"]))
+    if not any("A1" in (text or "") for text in after_h["texts"]):
+        raise Fail("split lost the cell text: %s" % after_h["texts"])
+
+    name = new_table(2)
+    before = snapshot(name)
+    if before is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    split_v = h.call("table_cells", table_name=name, action="split",
+                     cells=["B2"], count=3, direction="vertical")
+    if split_v.get("status") != "ok":
+        raise Fail("vertical split failed: %s" % split_v)
+    after_v = snapshot(name)
+    if after_v is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # A split on a lower row makes the table irregular; getColumns() still
+    # counts the first row, so compare cell names instead of column count.
+    # count=3 splits B2 into B2/C2/D2/E2: three cells are added, not two.
+    if (len(after_v["names"]) != len(before["names"]) + 3
+            or not {"C2", "D2", "E2"}.issubset(after_v["names"])):
+        raise Fail("vertical split did not add cells in row 2 "
+                   "(before=%s, after=%s) — check split_direction_to_uno() "
+                   "and the docs"
+                   % (before["names"], after_v["names"]))
+
+    for bad in (
+            {"action": "merge", "cells": ["A1", "B3"]},
+            {"action": "merge", "cells": ["A1", "B1"], "range": "A1:B1"},
+            {"action": "merge", "cells": ["B2.1.1"]},
+            {"action": "split", "cells": ["A1"], "count": 1,
+             "direction": "horizontal"},
+            {"action": "split", "cells": ["A1"]}):
+        refused = h.call("table_cells", table_name=name, **bad)
+        if (refused.get("status") == "ok"
+                or refused.get("retryable") is not False):
+            raise Fail("an invalid target was accepted: %s -> %s"
+                       % (bad, refused))
+    return ("merge kept both texts; horizontal split added rows, vertical "
+            "added cells in the target row (UNO); irregular table still "
+            "targetable; bad ranges refused")
+
+
 def check_review_changes(h):
     """Tracked changes can be read and paged; page count is known (#2636).
 
@@ -2996,6 +3123,7 @@ CHECKS = [
     ("paragraph in table cell", check_paragraph_cell),
     ("table get/vertical", check_table_get_vertical),
     ("table structure position", check_table_structure_position),
+    ("table cells merge/split (#2.9)", check_table_cells_merge_split),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),
