@@ -48,9 +48,10 @@ behaviour is unchanged.
 `range`, strict rectangular validation (dotted names from earlier split/merge
 are refused), `direction=horizontal|vertical` follows the Writer dialog
 (horizontal adds rows, vertical adds columns — IDL prose says the opposite,
-but C++ source and the smoke check prove it). Equal proportions is skipped in
-v1; the response carries `cells_before`/`cells_after`/`added`/`removed` instead
-of guessed names.
+but C++ source and the smoke check prove it). `count` is the total number of
+pieces; UNO gets `count-1` because `splitRange(nCount, ...)` counts only the
+added cells. Equal proportions is skipped in v1; the response carries
+`cells_before`/`cells_after`/`added`/`removed` instead of guessed names.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it

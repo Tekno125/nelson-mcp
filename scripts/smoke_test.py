@@ -2781,10 +2781,8 @@ def check_table_cells_merge_split(h):
     after_h = snapshot(name)
     if after_h is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
-    # Writer's splitRange(count) makes `count` pieces out of the selected cell;
-    # the surrounding row may be re-counted too, so do not assert +1 exactly.
-    # The invariant that matters is: rows grow, columns do not.
-    if (after_h["rows"] <= before["rows"]
+    # `count` is the total number of pieces, so count=2 adds exactly one row.
+    if (after_h["rows"] != before["rows"] + 1
             or after_h["cols"] != before["cols"]):
         raise Fail("horizontal split did not add rows (before=%s/%s, "
                    "after=%s/%s) — check split_direction_to_uno() and the docs"
@@ -2806,9 +2804,10 @@ def check_table_cells_merge_split(h):
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
     # A split on a lower row makes the table irregular; getColumns() still
     # counts the first row, so compare cell names instead of column count.
-    # count=3 splits B2 into B2/C2/D2/E2: three cells are added, not two.
-    if (len(after_v["names"]) != len(before["names"]) + 3
-            or not {"C2", "D2", "E2"}.issubset(after_v["names"])):
+    # count=3 means three total pieces: B2/C2/D2, so two cells are added.
+    if (len(after_v["names"]) != len(before["names"]) + 2
+            or not {"C2", "D2"}.issubset(after_v["names"])
+            or "E2" in after_v["names"]):
         raise Fail("vertical split did not add cells in row 2 "
                    "(before=%s, after=%s) — check split_direction_to_uno() "
                    "and the docs"

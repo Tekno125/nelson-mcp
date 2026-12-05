@@ -158,7 +158,8 @@ def test_merge_execute():
 
 def test_split_execute_directions():
     table = Table()
-    dotted = ["A1", "B1", "A2", "B2.1.1", "B2.2.1", "B2.3.1"]
+    # count=3 -> three total pieces: the original plus B2.1.1 and B2.2.1.
+    dotted = ["A1", "B1", "A2", "B2.1.1", "B2.2.1"]
     table.after_names = dotted
     result = run(table, action="split", cells=["B2"], count=3,
                  direction="vertical")
@@ -166,15 +167,16 @@ def test_split_execute_directions():
     assert result["direction"] == "vertical" and result["count"] == 3
     assert result["added"] == dotted[3:]
     assert result["removed"] == ["B2"]
-    assert table.cursors[0].splits == [(3, False)]
+    # count is total pieces; splitRange receives the number of added cells.
+    assert table.cursors[0].splits == [(2, False)]
     assert "equal proportions" in result["note"]
 
     table = Table()
-    table.after_names = ["A1", "B1", "A2", "B2", "A1.1.1", "A1.2.1"]
+    table.after_names = ["A1", "B1", "A2", "B2", "A1.1.1"]
     result = run(table, action="split", range="A1:A1", direction="horizontal")
     assert result["status"] == "ok"
     assert result["count"] == 2 and result["direction"] == "horizontal"
-    assert table.cursors[0].splits == [(2, True)]
+    assert table.cursors[0].splits == [(1, True)]
 
 
 def test_selection_gate_blocks_mutation():

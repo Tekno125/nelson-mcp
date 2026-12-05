@@ -6,6 +6,10 @@
 Writer/UNO owns the structural change: ``XTextTableCursor.mergeRange()`` and
 ``splitRange(nCount, bHorizontal)``. This tool only selects and validates the
 target range and reports the resulting cell names.
+
+``splitRange(nCount, ...)`` takes the number of *new* cells to add, while the
+Writer dialog (and this tool's ``count``) means the total number of pieces.
+Therefore UNO receives ``count - 1``: asking for 2 pieces adds 1 cell.
 """
 
 import re
@@ -208,7 +212,11 @@ class TableCells(ToolBase):
             },
             "count": {
                 "type": "integer",
-                "description": "Pieces per cell when splitting (default: 2, 2-20).",
+                "description": (
+                    "Total pieces per cell when splitting (default: 2, 2-20). "
+                    "The Writer dialog uses the same meaning; UNO receives "
+                    "count-1 because splitRange counts only the added cells."
+                ),
             },
             "direction": {
                 "type": "string",
@@ -267,7 +275,11 @@ class TableCells(ToolBase):
             if action == "merge":
                 done = cursor.mergeRange()
             else:
-                done = cursor.splitRange(count, split_direction_to_uno(direction))
+                # count is the total number of pieces (dialog semantics);
+                # splitRange() takes the number of cells to add on top of the
+                # original, so it gets count-1.
+                done = cursor.splitRange(count - 1,
+                                         split_direction_to_uno(direction))
         except TargetError as exc:
             return {"status": "error", "code": exc.code,
                     "message": str(exc), "retryable": False}

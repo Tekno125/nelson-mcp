@@ -289,10 +289,11 @@ Unit test: `tests/test_table_cells_tools.py`. Smoke check
 mengurangi jumlah nama sel dan mempertahankan kedua teks, split horizontal
 menambah baris, split vertikal menambah sel di baris yang ditarget, tabel
 irregular masih bisa ditarget `table_structure`, dan rentang tidak valid
-ditolak. Jumlah baris/kolom yang bertambah tidak di-hardcode:
-`splitRange(count)` membuat `count` pecahan, dan `getColumns()` pada tabel
-irregular tetap menghitung baris pertama (jadi check membandingkan nama sel,
-bukan `getColumns()`).
+ditolak. `count` berarti **jumlah total pecahan** seperti di dialog Writer:
+`count=2` menghasilkan dua sel, karena UNO menerima `count-1`
+(`splitRange` menghitung sel baru yang ditambahkan, bukan total). `getColumns()`
+pada tabel irregular tetap menghitung baris pertama, jadi check membandingkan
+nama sel, bukan `getColumns()`.
 
 Rencana awal (dipertahankan sebagai catatan): `mengulang per tabel bila beberapa
 tabel terlibat` belum didukung — satu panggilan `table_cells` menarget satu
