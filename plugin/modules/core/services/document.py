@@ -805,6 +805,50 @@ class DocumentService(ServiceBase):
 
     # ── Page helpers ───────────────────────────────────────────────
 
+    @staticmethod
+    def _saved_view_cursor(model, vc):
+        """Snapshot the view cursor, or None if it is not in the body text."""
+        try:
+            return model.getText().createTextCursorByRange(vc.getStart())
+        except Exception:
+            # The view cursor may already be inside a table cell or frame.
+            return None
+
+    @staticmethod
+    def _page_of_element(model, vc, element):
+        """Move the view cursor onto *element* and report its page."""
+        model.lockControllers()
+        try:
+            if hasattr(element, "getCellNames"):
+                # A table has no getStart(); position the cursor at its first
+                # cell instead of falling back to page 1. An empty table has
+                # no cells, so use its anchor in that case.
+                names = element.getCellNames()
+                if names:
+                    cell = element.getCellByName(names[0])
+                    vc.gotoRange(cell.getStart(), False)
+                else:
+                    vc.gotoRange(element.getAnchor(), False)
+            else:
+                vc.gotoRange(element.getStart(), False)
+            return vc.getPage()
+        finally:
+            model.unlockControllers()
+
+    @staticmethod
+    def _restore_view_cursor(vc, saved_cursor, saved_page):
+        """Undo the cursor move made by _page_of_element."""
+        # Restore the exact cursor position, not just the page: leaving the
+        # cursor inside a table cell breaks later body-text cursors.
+        if saved_cursor is not None:
+            try:
+                vc.gotoRange(saved_cursor, False)
+                return
+            except Exception:
+                pass
+        if vc.getPage() != saved_page:
+            vc.jumpToPage(saved_page)
+
     def get_page_for_paragraph(self, model, para_index):
         """Return page number for a paragraph by index.
 
@@ -812,45 +856,15 @@ class DocumentService(ServiceBase):
         both cursor position and page to prevent viewport jumping.
         """
         try:
-            controller = model.getCurrentController()
-            vc = controller.getViewCursor()
+            vc = model.getCurrentController().getViewCursor()
             saved_page = vc.getPage()
-            try:
-                saved_cursor = model.getText().createTextCursorByRange(
-                    vc.getStart())
-            except Exception:
-                # The view cursor may already be inside a table cell or frame.
-                saved_cursor = None
+            saved_cursor = self._saved_view_cursor(model, vc)
             para_ranges = self.get_paragraph_ranges(model)
-            if para_index < 0 or para_index >= len(para_ranges):
+            if not 0 <= para_index < len(para_ranges):
                 return 1
-            element = para_ranges[para_index]
-            model.lockControllers()
-            try:
-                if hasattr(element, "getCellNames"):
-                    # A table has no getStart(); position the cursor at its
-                    # first cell instead of falling back to page 1.
-                    names = element.getCellNames()
-                    if names:
-                        cell = element.getCellByName(names[0])
-                        vc.gotoRange(cell.getStart(), False)
-                    else:
-                        vc.gotoRange(element.getAnchor(), False)
-                else:
-                    vc.gotoRange(element.getStart(), False)
-                page = vc.getPage()
-            finally:
-                model.unlockControllers()
-            # Restore the exact cursor position, not just the page: leaving
-            # the cursor inside a table cell breaks later body-text cursors.
-            if saved_cursor is not None:
-                try:
-                    vc.gotoRange(saved_cursor, False)
-                    return page
-                except Exception:
-                    pass
-            if vc.getPage() != saved_page:
-                vc.jumpToPage(saved_page)
+            page = self._page_of_element(
+                model, vc, para_ranges[para_index])
+            self._restore_view_cursor(vc, saved_cursor, saved_page)
             return page
         except Exception:
             return 1

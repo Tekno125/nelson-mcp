@@ -121,11 +121,12 @@ def rectangular_cells(names, available):
     last_col = max(col for col, _ in coords)
     first_row = min(row for _, row in coords)
     last_row = max(row for _, row in coords)
-    expected = {
-        format_cell(col, row)
-        for row in range(first_row, last_row + 1)
-        for col in range(first_col, last_col + 1)
-    }
+    # Row-major order matches the cursor's selection order; build it once
+    # and derive the expected set from it.
+    ordered = [format_cell(col, row)
+               for row in range(first_row, last_row + 1)
+               for col in range(first_col, last_col + 1)]
+    expected = set(ordered)
     given = set(names)
     if given != expected:
         holes = sorted(expected - given)
@@ -133,9 +134,6 @@ def rectangular_cells(names, available):
             "non_rectangular",
             "Cells must form a rectangular range; missing %s."
             % (", ".join(holes) or "part of the bounding box"))
-    ordered = [format_cell(col, row)
-               for row in range(first_row, last_row + 1)
-               for col in range(first_col, last_col + 1)]
     return ordered, ordered[0], ordered[-1]
 
 
@@ -161,7 +159,8 @@ def select_range(table, top_left, bottom_right):
     """Select the range with a table cursor and verify what it selected."""
     try:
         cursor = table.createCursorByCellName(top_left)
-        if bottom_right != top_left and not cursor.gotoCellByName(bottom_right, True):
+        if (bottom_right != top_left
+                and not cursor.gotoCellByName(bottom_right, True)):
             raise TargetError(
                 "uno_failed", "Cannot extend the selection to '%s'." % bottom_right)
         selected = cursor.getRangeName()
@@ -245,13 +244,15 @@ class TableCells(ToolBase):
         table = tables.getByName(table_name)
         direction = None
         count = None
+        horizontal = None
         try:
             names = resolve_target(kwargs)
             if action == "merge":
                 if len(names) < 2:
                     raise TargetError(
                         "invalid_params", "merge needs at least two cells.")
-                if kwargs.get("count") is not None or kwargs.get("direction") is not None:
+                if (kwargs.get("count") is not None
+                        or kwargs.get("direction") is not None):
                     raise TargetError(
                         "invalid_params", "count and direction are only for split.")
             else:
@@ -266,10 +267,11 @@ class TableCells(ToolBase):
                         "invalid_params",
                         "count must be an integer between %d and %d."
                         % (MIN_COUNT, MAX_COUNT))
-                split_direction_to_uno(direction)
-
             ordered, top_left, bottom_right = rectangular_cells(
                 names, table.getCellNames())
+            if action != "merge":
+                # Validate the direction once and reuse the mapped value below.
+                horizontal = split_direction_to_uno(direction)
             before = list(table.getCellNames())
             cursor, selected = select_range(table, top_left, bottom_right)
             if action == "merge":
@@ -278,8 +280,7 @@ class TableCells(ToolBase):
                 # count is the total number of pieces (dialog semantics);
                 # splitRange() takes the number of cells to add on top of the
                 # original, so it gets count-1.
-                done = cursor.splitRange(count - 1,
-                                         split_direction_to_uno(direction))
+                done = cursor.splitRange(count - 1, horizontal)
         except TargetError as exc:
             return {"status": "error", "code": exc.code,
                     "message": str(exc), "retryable": False}

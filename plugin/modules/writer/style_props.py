@@ -124,24 +124,34 @@ def _border_line(value):
         raise StyleValueError("border.line_style must be one of %s, got %r"
                                % (", ".join(_LINE_STYLES), style_name))
     style = _LINE_STYLES[style_name]
-    if style == _LINE_STYLES["none"] or hmm == 0:
-        return ("struct", "com.sun.star.table.BorderLine2", {
-            "Color": 0, "InnerLineWidth": 0, "OuterLineWidth": 0,
-            "LineDistance": 0, "LineStyle": _LINE_STYLES["none"],
-            "LineWidth": 0})
-    color = _color("border.color", value.get("color", "#000000"))
+    # "none" (or a zero width) produces a fully zeroed line. Its colour is
+    # ignored and deliberately not validated, so it may be omitted.
+    no_line = style == _LINE_STYLES["none"] or hmm == 0
     return ("struct", "com.sun.star.table.BorderLine2", {
-        "Color": color, "InnerLineWidth": 0, "OuterLineWidth": hmm,
-        "LineDistance": 0, "LineStyle": style, "LineWidth": hmm})
+        "Color": 0 if no_line else _color(
+            "border.color", value.get("color", "#000000")),
+        "InnerLineWidth": 0,
+        "OuterLineWidth": 0 if no_line else hmm,
+        "LineDistance": 0,
+        "LineStyle": _LINE_STYLES["none"] if no_line else style,
+        "LineWidth": 0 if no_line else hmm,
+    })
+
+
+def _sides(value, label):
+    """Validate a {side: ...} mapping for *label* and return it unchanged."""
+    if not isinstance(value, dict) or not value:
+        raise StyleValueError("%s must be a non-empty object of sides." % label)
+    unknown = sorted(set(value) - set(_BORDER_SIDES))
+    if unknown:
+        raise StyleValueError("%s has unknown sides: %s. Allowed: %s"
+                               % (label, ", ".join(unknown),
+                                  ", ".join(_BORDER_SIDES)))
+    return value
 
 
 def _border_to_uno(value):
-    if not isinstance(value, dict) or not value:
-        raise StyleValueError("border must be a non-empty object of sides.")
-    unknown = sorted(set(value) - set(_BORDER_SIDES))
-    if unknown:
-        raise StyleValueError("border has unknown sides: %s. Allowed: %s"
-                               % (", ".join(unknown), ", ".join(_BORDER_SIDES)))
+    _sides(value, "border")
     return [(_BORDER_PROPS[side], _border_line(value[side]))
             for side in _BORDER_SIDES if side in value]
 
@@ -152,6 +162,8 @@ def _border_from_uno(raws):
         if prop not in raws or raws[prop] is None:
             continue
         line = raws[prop]
+        # Legacy borders store the width in OuterLineWidth; BorderLine2 uses
+        # LineWidth, which wins when set (both can be present on one struct).
         width = getattr(line, "LineWidth", 0) or getattr(
             line, "OuterLineWidth", 0) or 0
         style = int(getattr(line, "LineStyle", 0) or 0)
@@ -164,12 +176,7 @@ def _border_from_uno(raws):
 
 
 def _padding_to_uno(value):
-    if not isinstance(value, dict) or not value:
-        raise StyleValueError("padding must be a non-empty object of sides.")
-    unknown = sorted(set(value) - set(_BORDER_SIDES))
-    if unknown:
-        raise StyleValueError("padding has unknown sides: %s. Allowed: %s"
-                               % (", ".join(unknown), ", ".join(_BORDER_SIDES)))
+    _sides(value, "padding")
     pairs = []
     for side in _BORDER_SIDES:
         if side not in value:

@@ -39,8 +39,13 @@ _PADDING = {
     "right": "RightBorderDistance",
 }
 
+# Only the four outer sides have per-cell BorderLine properties; inner lines
+# live on the table-level TableBorder2 and cannot be read from a cell.
+_CELL_SIDES = ("top", "bottom", "left", "right")
+
 
 def mm_to_hmm(value):
+    """Convert millimetres to UNO's 1/100 mm unit for widths and padding."""
     value = float(value)
     if value < 0:
         raise ValueError("lengths in mm cannot be negative.")
@@ -155,9 +160,8 @@ def _cells(table):
 def _read_cell(cell):
     state = {"border": {}, "padding": {}}
     info = cell.getPropertySetInfo()
-    for side, (_, _, props) in _SIDES.items():
-        if side not in ("top", "bottom", "left", "right"):
-            continue
+    for side in _CELL_SIDES:
+        props = _SIDES[side][2]
         state["border"][side] = None
         for prop in props:
             if not info.hasPropertyByName(prop):
@@ -276,9 +280,11 @@ class TableBorder(ToolBase):
             paddings = padding_values(kwargs.get("padding_mm"),
                                       kwargs.get("padding"))
             if apply_border:
-                line = build_line(kwargs.get("width_mm", 0.5),
-                                  border_color(kwargs.get("color",
-                                                          "#000000")),
+                # Resolve the defaults once: the legacy fallback below needs
+                # the same width and colour for a different UNO struct.
+                width_mm = kwargs.get("width_mm", 0.5)
+                color = border_color(kwargs.get("color", "#000000"))
+                line = build_line(width_mm, color,
                                   kwargs.get("line_style", "solid"),
                                   _uno_factory())
                 border = build_border(sides, line, _uno_factory())
@@ -291,10 +297,9 @@ class TableBorder(ToolBase):
                 table.setPropertyValue("TableBorder2", border)
                 applied_table = True
             except Exception:
-                legacy = build_legacy_line(
-                    kwargs.get("width_mm", 0.5),
-                    border_color(kwargs.get("color", "#000000")),
-                    _uno_factory())
+                # Cell properties take BorderLine (no LineStyle/LineWidth),
+                # not the BorderLine2 used for the table-level border.
+                legacy = build_legacy_line(width_mm, color, _uno_factory())
                 for cell in _cells(table):
                     info = cell.getPropertySetInfo()
                     for side in sides:

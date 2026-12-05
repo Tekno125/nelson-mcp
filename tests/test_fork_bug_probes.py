@@ -117,7 +117,7 @@ def test_table_border_get_reads_table_border2():
 
 
 # ------------------------------------------------------------------
-# Bug probes — expected to fail until the bug is fixed
+# Bug probes — kept as regression tests (the bugs are fixed now)
 # ------------------------------------------------------------------
 
 def test_probe_negative_border_width_rejected():

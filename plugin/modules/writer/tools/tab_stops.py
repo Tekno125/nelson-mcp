@@ -65,16 +65,18 @@ def build_tab_stop(tab, factory=None, enum_factory=None):
     align = tab.get("align", "left")
     if align not in ALIGNMENTS:
         raise ValueError("align must be one of %s." % ", ".join(ALIGNMENTS))
+    chars = {}
     for field, default in (("fill_char", DEFAULT_FILL_CHAR),
                            ("decimal_char", DEFAULT_DECIMAL_CHAR)):
         value = tab.get(field, default)
         if not isinstance(value, str) or len(value) != 1:
             raise ValueError("%s must be exactly one character." % field)
+        chars[field] = value
     struct = (factory or _uno_factory())("com.sun.star.style.TabStop")
     struct.Position = mm_to_hmm(position)
     struct.Alignment = _tab_align(align, enum_factory)
-    struct.FillChar = tab.get("fill_char", DEFAULT_FILL_CHAR)
-    struct.DecimalChar = tab.get("decimal_char", DEFAULT_DECIMAL_CHAR)
+    struct.FillChar = chars["fill_char"]
+    struct.DecimalChar = chars["decimal_char"]
     return struct
 
 

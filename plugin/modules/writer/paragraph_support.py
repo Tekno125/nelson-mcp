@@ -26,6 +26,10 @@ SPACING_FIELDS = (
 PRESET_HEIGHTS = {"single": 100, "1.15": 115, "1.5": 150, "double": 200}
 MODE_BY_NAME = {"proportional": 0, "at_least": 1, "leading": 2, "fixed": 3}
 MODE_BY_VALUE = {0: "proportional", 1: "at_least", 2: "leading", 3: "fixed"}
+# UNO stores a "proportional" line height as a percentage; these are the
+# bounds Writer accepts for that percentage.
+MIN_PROPORTIONAL_PERCENT = 6
+MAX_PROPORTIONAL_PERCENT = 1000
 
 TARGET_PARAMETERS = {
     "locator": {
@@ -253,18 +257,25 @@ def describe_line_spacing(value):
     return result
 
 
+def _read_field(raw, name, flag_name):
+    """Convert a raw UNO property to its public value.
+
+    Flag fields become bools, missing values stay None, and the rest are
+    hundredths of a millimetre from UNO and are converted to mm.
+    """
+    if name == flag_name:
+        return bool(raw) if raw is not None else None
+    return None if raw is None else hmm_to_mm(raw)
+
+
 def read_paragraph(paragraph):
     state = {"indent": {}, "spacing": {}, "line_spacing": {}}
     for name, prop in INDENT_FIELDS:
-        raw = property_value(paragraph, prop)
-        state["indent"][name] = (
-            bool(raw) if name == "automatic" and raw is not None
-            else None if raw is None else hmm_to_mm(raw))
+        state["indent"][name] = _read_field(
+            property_value(paragraph, prop), name, "automatic")
     for name, prop in SPACING_FIELDS:
-        raw = property_value(paragraph, prop)
-        state["spacing"][name] = (
-            bool(raw) if name == "same_style_no_space" and raw is not None
-            else None if raw is None else hmm_to_mm(raw))
+        state["spacing"][name] = _read_field(
+            property_value(paragraph, prop), name, "same_style_no_space")
     state["line_spacing"].update(describe_line_spacing(
         property_value(paragraph, "ParaLineSpacing")))
     state["line_spacing"]["activate_page"] = property_value(
@@ -323,9 +334,11 @@ def line_spacing_change(paragraph, group, struct_factory=None):
                 raise ValueError(
                     "proportional line spacing needs value in percent.")
             height = int(round(float(value)))
-            if height < 6 or height > 1000:
+            if (height < MIN_PROPORTIONAL_PERCENT
+                    or height > MAX_PROPORTIONAL_PERCENT):
                 raise ValueError(
-                    "proportional value must be between 6 and 1000.")
+                    "proportional value must be between %d and %d."
+                    % (MIN_PROPORTIONAL_PERCENT, MAX_PROPORTIONAL_PERCENT))
         else:
             if value is None or isinstance(value, bool):
                 raise ValueError("%s line spacing needs value in mm." % mode)

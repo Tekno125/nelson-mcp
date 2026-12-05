@@ -124,23 +124,27 @@ def position_changes(props, position, constants):
     return changes
 
 
+def _property(factory, name, value):
+    prop = factory("com.sun.star.beans.PropertyValue")
+    prop.Name = name
+    prop.Value = value
+    return prop
+
+
 def patch_rules(props, changes, factory=None):
     if factory is None:
         factory = _property_factory()
     result = []
     for prop in props:
         if prop.Name in changes:
-            updated = factory("com.sun.star.beans.PropertyValue")
-            updated.Name = prop.Name
-            updated.Value = changes.pop(prop.Name)
-            result.append(updated)
+            # Pop the key so only properties absent from the original rules
+            # are appended below; a fresh struct carries the changed value.
+            # NOTE: this intentionally consumes entries from *changes*.
+            result.append(_property(factory, prop.Name, changes.pop(prop.Name)))
         else:
             result.append(prop)
     for name, value in changes.items():
-        added = factory("com.sun.star.beans.PropertyValue")
-        added.Name = name
-        added.Value = value
-        result.append(added)
+        result.append(_property(factory, name, value))
     return tuple(result)
 
 

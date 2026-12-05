@@ -167,10 +167,14 @@ class TextParagraph(ToolBase):
                     "message": "Provide at least one field in indent, "
                                "spacing or line_spacing."}
 
+        # Validate and prepare every target before writing any of them, so a
+        # bad field on a later paragraph cannot leave earlier ones half-edited.
         pending = []
         for label, paragraph in targets:
             before = read_paragraph(paragraph)
             changes = []
+            # The final entry of each *_FIELDS tuple is a boolean flag, not a
+            # length in mm: handle the length fields and the flag separately.
             try:
                 changes.extend(length_fields(indent, INDENT_FIELDS[:-1]))
                 changes.extend(length_fields(spacing, SPACING_FIELDS[:-1]))

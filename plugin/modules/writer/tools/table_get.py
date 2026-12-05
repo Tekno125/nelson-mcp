@@ -124,6 +124,7 @@ class TableGet(ToolBase):
         rows = table_rows(table)
         maps = orientation_maps()
 
+        # UNO Width is in 1/100 mm (table_set writes int(width_mm * 100)).
         layout = {
             "width_mm": round(_get(table, "Width", 0) / 100.0, 2),
             "alignment": readable_orientation(

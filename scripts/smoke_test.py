@@ -57,6 +57,20 @@ UNO_PORT = 2003
 BOOT_TIMEOUT = 90
 WBOX_INSTANCE = "nelson-smoke"
 
+# doc_create can return before the new document is the active UNO component,
+# so these checks find the Writer document by enumeration rather than relying
+# on getCurrentComponent(). Shared by the checks that need this lookup.
+FIND_WRITER_DOC = (
+    "e=desktop.getComponents().createEnumeration()\n"
+    "d=None\n"
+    "while e.hasMoreElements():\n"
+    " x=e.nextElement()\n"
+    " try:\n"
+    "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
+    "   d=x; break\n"
+    " except Exception:\n"
+    "  pass\n")
+
 
 def _wbox_python():
     """The interpreter wbox is installed under — it is not the system one."""
@@ -1317,20 +1331,8 @@ def check_style_set_extras(h):
         raise Fail("style_set indent after=%s, expected %s"
                    % (changed.get("after"), want))
 
-    # doc_create may not have made the document the active UNO component.
-    find_doc = (
-        "e=desktop.getComponents().createEnumeration()\n"
-        "d=None\n"
-        "while e.hasMoreElements():\n"
-        " x=e.nextElement()\n"
-        " try:\n"
-        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
-        "   d=x; break\n"
-        " except Exception:\n"
-        "  pass\n")
-
     para_read = h.uno_run(
-        find_doc +
+        FIND_WRITER_DOC +
         "s=d.getStyleFamilies().getByName('ParagraphStyles').getByName("
         "'Text body')\n"
         "print(json.dumps([s.getPropertyValue('ParaLeftMargin'),"
@@ -1339,6 +1341,8 @@ def check_style_set_extras(h):
         "s.getPropertyValue('ParaRegisterModeActive')]))\n")
     if para_read is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # UNO margins are in 1/100 mm: 7.51 mm reads back as 751. The last two
+    # values are booleans, not 0/1 ints, hence the identity comparisons below.
     if (abs(para_read[0] - 751) > 5 or abs(para_read[1] + 751) > 5
             or para_read[2] is not True or para_read[3] is not True):
         raise Fail("style-level indents in the live style: %s" % para_read)
@@ -1375,7 +1379,7 @@ def check_style_set_extras(h):
 
     # Read the live CellStyle over UNO, not the tool's own answer.
     cell_read = h.uno_run(
-        find_doc +
+        FIND_WRITER_DOC +
         "s=d.getStyleFamilies().getByName('CellStyles').getByName(%r)\n"
         "b=s.getPropertyValue('TopBorder')\n"
         "print(json.dumps([b.LineWidth, b.Color, b.LineStyle,"
@@ -1383,6 +1387,8 @@ def check_style_set_extras(h):
         "s.getPropertyValue('BackColor')]))\n" % cell_name)
     if cell_read is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # UNO distances are in 1/100 mm (50 = 0.5 mm border, 200 = 2 mm padding);
+    # LineStyle 2 is DASHED and BackColor is an integer RGB value.
     if (abs(cell_read[0] - 50) > 5 or cell_read[1] != 0xFF0000
             or cell_read[2] != 2 or abs(cell_read[3] - 200) > 5
             or cell_read[4] != 0x12AB34):
@@ -1430,6 +1436,8 @@ def check_tab_stops(h):
         "print(json.dumps(out))\n")
     if read is None:
         return "SKIPPED — uno module unavailable for the out-of-band check"
+    # UNO tab positions are in 1/100 mm (2000 = 20 mm); Alignment reads as an
+    # enum name, not the lowercase string the tool accepts.
     if (len(read) != 2 or abs(read[0][0] - 2000) > 5
             or read[0][1] != "LEFT" or abs(read[1][0] - 6000) > 5
             or read[1][1] != "RIGHT" or read[1][2] != "."):
@@ -1498,6 +1506,9 @@ def check_numbering_position(h):
         "p.get('FirstLineIndent'),p.get('IndentAt')]))\n")
     if read is None:
         return "SKIPPED — uno module unavailable for the out-of-band check"
+    # UNO rules use 1/100 mm and enum ints: mode 1 = LABEL_ALIGNMENT,
+    # adjust 1 = RIGHT, followed 1 = SPACE. The first-line indent is negative
+    # relative to the list label.
     mode, adjust, followed, tab, first, indent = read
     if (mode != 1 or adjust != 1 or followed != 1
             or abs(tab - 2540) > 10 or abs(indent - 1270) > 10
@@ -2532,22 +2543,9 @@ def check_paragraph_cell(h):
         raise Fail("no table was created: %s" % listed)
     name = listed["tables"][0]["name"]
 
-    # doc_create can return before the new document is the active UNO
-    # component, so find the Writer document by enumeration instead.
-    find_doc = (
-        "e=desktop.getComponents().createEnumeration()\n"
-        "d=None\n"
-        "while e.hasMoreElements():\n"
-        " x=e.nextElement()\n"
-        " try:\n"
-        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
-        "   d=x; break\n"
-        " except Exception:\n"
-        "  pass\n")
-
     # Add a second paragraph to A2 from outside Nelson.
     added = h.uno_run(
-        find_doc +
+        FIND_WRITER_DOC +
         "t=d.getTextTables().getByName(%r).getCellByName('B1')\n"
         "x=t.getText(); c=x.createTextCursor(); c.gotoEnd(False)\n"
         "x.insertControlCharacter(c, 0, False)\n"
@@ -2573,7 +2571,7 @@ def check_paragraph_cell(h):
 
     # Read the live cell paragraphs over UNO, not the tool's own answer.
     state = h.uno_run(
-        find_doc +
+        FIND_WRITER_DOC +
         "t=d.getTextTables().getByName(%r).getCellByName('B1')\n"
         "e=t.createEnumeration(); out=[]\n"
         "while e.hasMoreElements():\n"
@@ -2588,15 +2586,16 @@ def check_paragraph_cell(h):
         raise Fail("cell paragraphs changed unexpectedly: %s" % state)
     if any(state[0][1:]):
         raise Fail("the wrong cell paragraph was edited: %s" % state)
+    # UNO margins are in 1/100 mm: 7.51 mm -> 751, -7.51 -> -751, 4.9 -> 490.
     for got, want in zip(state[1][1:], (751, -751, 490)):
         if abs(got - want) > 5:
             raise Fail("Para properties in the live cell: %s" % state)
 
     via_locator = h.call("text_paragraph",
                          locator="table_cell:%s.B1" % name, action="get")
-    if ((via_locator.get("paragraphs") or [{}])[0].get("cell") != "B1"
-            or (via_locator.get("paragraphs") or [{}])[0].get("before")
-            != (via_locator.get("paragraphs") or [{}])[0].get("after")):
+    reported = (via_locator.get("paragraphs") or [{}])[0]
+    if (reported.get("cell") != "B1"
+            or reported.get("before") != reported.get("after")):
         raise Fail("table_cell locator did not read the cell: %s" % via_locator)
     for bad, word in (
             ({"table": name, "cell": "Z9"}, "Cell"),
@@ -2648,18 +2647,8 @@ def check_table_get_vertical(h):
         raise Fail("table_get did not read back vertical alignment: %s" % got)
 
     # Read the live cells from outside Nelson, not from the tool's answer.
-    find_doc = (
-        "e=desktop.getComponents().createEnumeration()\n"
-        "d=None\n"
-        "while e.hasMoreElements():\n"
-        " x=e.nextElement()\n"
-        " try:\n"
-        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
-        "   d=x; break\n"
-        " except Exception:\n"
-        "  pass\n")
     query = (
-        find_doc +
+        FIND_WRITER_DOC +
         "t=d.getTextTables().getByName(%r)\n"
         "out=[t.getCellByName(n).getPropertyValue('VertOrient') "
         "for n in t.getCellNames()]\n"
@@ -2667,6 +2656,7 @@ def check_table_get_vertical(h):
     live = h.uno_run(query)
     if live is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # UNO VertOrient enum: 2 = CENTER, 3 = BOTTOM (the tool names are strings).
     if sorted(live) != [2, 2, 2, 2]:
         raise Fail("UNO saw VertOrient %s, expected all 2 (CENTER)" % live)
 
@@ -2716,18 +2706,8 @@ def check_table_structure_position(h):
                       ["A2", "", "B2"]]:
         raise Fail("the new column is in the wrong place: %s" % contents())
 
-    find_doc = (
-        "e=desktop.getComponents().createEnumeration()\n"
-        "d=None\n"
-        "while e.hasMoreElements():\n"
-        " x=e.nextElement()\n"
-        " try:\n"
-        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
-        "   d=x; break\n"
-        " except Exception:\n"
-        "  pass\n")
     counts = h.uno_run(
-        find_doc +
+        FIND_WRITER_DOC +
         "t=d.getTextTables().getByName(%r)\n"
         "print(json.dumps([t.getRows().getCount(), "
         "t.getColumns().getCount()]))\n" % name)
@@ -2751,16 +2731,6 @@ def check_table_structure_position(h):
 
 def check_table_cells_merge_split(h):
     """table_cells merges/splits cells; UNO sees the shape, not the tool."""
-    find_doc = (
-        "e=desktop.getComponents().createEnumeration()\n"
-        "d=None\n"
-        "while e.hasMoreElements():\n"
-        " x=e.nextElement()\n"
-        " try:\n"
-        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
-        "   d=x; break\n"
-        " except Exception:\n"
-        "  pass\n")
 
     def new_table(rows):
         h.reset()
@@ -2777,7 +2747,7 @@ def check_table_cells_merge_split(h):
 
     def snapshot(name):
         return h.uno_run(
-            find_doc + "t=d.getTextTables().getByName(%r)\n"
+            FIND_WRITER_DOC + "t=d.getTextTables().getByName(%r)\n"
             "n=list(t.getCellNames())\n"
             "print(json.dumps({'names':n,'rows':t.getRows().getCount(),"
             "'cols':t.getColumns().getCount(),"
