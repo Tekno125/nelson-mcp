@@ -534,7 +534,9 @@ class TableStructure(ToolBase):
     description = (
         "Add or delete rows or columns of a Writer table. "
         "Adding without at_index appends at the end; deleting requires "
-        "at_index."
+        "at_index (or cell). For adding, position=above/below (rows) or "
+        "before/after (columns) inserts relative to at_index or a cell name "
+        "instead of always before it."
     )
     parameters = {
         "type": "object",
@@ -561,8 +563,23 @@ class TableStructure(ToolBase):
                 "type": "integer",
                 "description": (
                     "0-based index: insert before it, or first one to "
-                    "delete. Required when deleting; appends at the end "
-                    "when adding without it."
+                    "delete. Required when deleting (unless cell is given); "
+                    "appends at the end when adding without it."
+                ),
+            },
+            "position": {
+                "type": "string",
+                "enum": ["above", "below", "before", "after"],
+                "description": (
+                    "Insert above/below a row or before/after a column. "
+                    "Only for adding, and needs at_index or cell."
+                ),
+            },
+            "cell": {
+                "type": "string",
+                "description": (
+                    "Cell name (e.g. 'B1') used instead of at_index as the "
+                    "target row or column."
                 ),
             },
         },
@@ -577,6 +594,8 @@ class TableStructure(ToolBase):
         axis = kwargs.get("axis")
         count = kwargs.get("count", 1)
         at_index = kwargs.get("at_index")
+        position = kwargs.get("position")
+        cell = kwargs.get("cell")
 
         tables_sup = ctx.doc.getTextTables()
         if not tables_sup.hasByName(table_name):
@@ -585,17 +604,29 @@ class TableStructure(ToolBase):
         table = tables_sup.getByName(table_name)
         target = table.getRows() if axis == "rows" else table.getColumns()
 
-        if action == "delete" and at_index is None:
-            return {"status": "error",
-                    "message": "at_index is required when deleting."}
+        if action == "delete" and position is not None:
+            return {"status": "error", "code": "invalid_params",
+                    "message": "position is only for adding rows or columns.",
+                    "retryable": False}
+        if action == "delete" and at_index is None and cell is None:
+            return {"status": "error", "code": "invalid_params",
+                    "message": "at_index or cell is required when deleting.",
+                    "retryable": False}
+        try:
+            effective_index = structure_index(
+                table, axis, at_index, cell, position)
+        except ValueError as e:
+            return {"status": "error", "code": "invalid_params",
+                    "message": str(e), "retryable": False}
+
+        if action == "add" and effective_index is None:
+            effective_index = target.getCount()
 
         try:
             if action == "add":
-                if at_index is None:
-                    at_index = target.getCount()
-                target.insertByIndex(at_index, count)
+                target.insertByIndex(effective_index, count)
             else:
-                target.removeByIndex(at_index, count)
+                target.removeByIndex(effective_index, count)
         except Exception as e:
             return {"status": "error", "error": str(e)}
 
@@ -605,7 +636,8 @@ class TableStructure(ToolBase):
             "action": action,
             "axis": axis,
             "count": count,
-            "at_index": at_index,
+            "at_index": effective_index,
+            "effective_index": effective_index,
             "total": target.getCount(),
         }
 
@@ -719,6 +751,47 @@ def vertical_orient(name, factory=None):
         return factory("com.sun.star.text.VertOrientation." + suffix)
     except Exception:
         return VERTICAL_FALLBACK[name]
+
+
+POSITION_FOR_AXIS = {
+    "rows": ("above", "below"),
+    "columns": ("before", "after"),
+}
+
+
+def structure_index(table, axis, at_index=None, cell=None, position=None):
+    """Resolve the index targeted by at_index/cell and position.
+
+    Without position this keeps the old meaning of at_index. Cell names are
+    resolved from the real cell enumeration (group_cell_names), so merged
+    and split cells do not shift the target (GitHub #45).
+    """
+    if at_index is not None and cell is not None:
+        raise ValueError("at_index and cell cannot be combined.")
+    if position is not None:
+        allowed = POSITION_FOR_AXIS.get(axis, ())
+        if position not in allowed:
+            raise ValueError(
+                "position '%s' is not valid for %s; use %s."
+                % (position, axis, " or ".join(allowed)))
+        if at_index is None and cell is None:
+            raise ValueError("position requires at_index or cell.")
+
+    index = at_index
+    if cell is not None:
+        found = None
+        for row_index, row in enumerate(group_cell_names(table.getCellNames())):
+            if cell not in row:
+                continue
+            found = row_index if axis == "rows" else row.index(cell)
+            break
+        if found is None:
+            raise ValueError("Cell '%s' not found in the table." % cell)
+        index = found
+
+    if position in ("below", "after"):
+        index += 1
+    return index
 
 
 def group_cell_names(names):

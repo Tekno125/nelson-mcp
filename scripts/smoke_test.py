@@ -2638,6 +2638,72 @@ def check_table_get_vertical(h):
     return "shape/layout read back; VertOrient 2 then 3 seen by UNO; bad value refused"
 
 
+def check_table_structure_position(h):
+    """table_structure inserts above/below/before/after and by cell name."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>Body.</p><table><tr><td>A1</td><td>B1</td></tr>"
+        "<tr><td>A2</td><td>B2</td></tr></table>"))
+    listed = h.call("table_list")
+    if not listed.get("tables"):
+        raise Fail("no table was created: %s" % listed)
+    name = listed["tables"][0]["name"]
+
+    def contents():
+        return h.call("table_list", table_name=name).get("data")
+
+    if contents() != [["A1", "B1"], ["A2", "B2"]]:
+        raise Fail("the starting table is not 2x2: %s" % contents())
+
+    below = h.call("table_structure", table_name=name, action="add",
+                   axis="rows", at_index=0, position="below")
+    if (below.get("status") != "ok" or below.get("effective_index") != 1):
+        raise Fail("row below index 0 was not inserted: %s" % below)
+    if contents() != [["A1", "B1"], ["", ""], ["A2", "B2"]]:
+        raise Fail("the new row is in the wrong place: %s" % contents())
+
+    after = h.call("table_structure", table_name=name, action="add",
+                   axis="columns", cell="A1", position="after")
+    if (after.get("status") != "ok" or after.get("effective_index") != 1):
+        raise Fail("column after cell A1 was not inserted: %s" % after)
+    if contents() != [["A1", "", "B1"], ["", "", ""],
+                      ["A2", "", "B2"]]:
+        raise Fail("the new column is in the wrong place: %s" % contents())
+
+    find_doc = (
+        "e=desktop.getComponents().createEnumeration()\n"
+        "d=None\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if x.supportsService('com.sun.star.text.TextDocument'):\n"
+        "   d=x; break\n"
+        " except Exception:\n"
+        "  pass\n")
+    counts = h.uno_run(
+        find_doc +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps([t.getRows().getCount(), "
+        "t.getColumns().getCount()]))\n" % name)
+    if counts is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if counts != [3, 3]:
+        raise Fail("UNO saw %s rows/columns, expected [3, 3]" % counts)
+
+    for bad in (
+            {"action": "add", "axis": "rows", "at_index": 0,
+             "position": "before"},
+            {"action": "add", "axis": "rows", "position": "above"},
+            {"action": "delete", "axis": "rows", "at_index": 0,
+             "position": "below"}):
+        refused = h.call("table_structure", table_name=name, **bad)
+        if (refused.get("status") == "ok"
+                or refused.get("retryable") is not False):
+            raise Fail("an invalid position was accepted: %s" % refused)
+    return "row below, column after A1; 3x3 seen by UNO; bad combinations refused"
+
+
 def check_review_changes(h):
     """Tracked changes can be read and paged; page count is known (#2636).
 
@@ -2929,6 +2995,7 @@ CHECKS = [
     ("text in tables (#2637)", check_table_text),
     ("paragraph in table cell", check_paragraph_cell),
     ("table get/vertical", check_table_get_vertical),
+    ("table structure position", check_table_structure_position),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

@@ -39,6 +39,10 @@ every family once because Writer creates `CellStyles` lazily.
 `tools/table_get.py` reports a table's shape and layout plus per-cell vertical
 alignment (`include_cells=true`); borders/padding stay in
 `table_border(action="get")` — do not merge the two.
+`table_structure` also accepts `position: above|below|before|after` (add only)
+with `at_index` or a `cell` name; `group_cell_names` resolves cell targets so
+merged/split cells do not shift the index. Without `position`, old `at_index`
+behaviour is unchanged.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it
@@ -46,7 +50,8 @@ never merges, rebases or pushes, and old issues stay open.
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
-`tests/test_table_get_tools.py`, `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
+`tests/test_table_get_tools.py`, `tests/test_table_structure_tools.py`,
+`tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch
 units anywhere.

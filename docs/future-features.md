@@ -269,13 +269,24 @@ split.
 
 ### 2.10 Posisi sisipan baris dan kolom
 
-`table_structure` sudah mendukung `count` (default 1), `axis: rows|columns`, dan
-`at_index` (sisip **sebelum** indeks; tanpa `at_index` = di akhir). Namun belum
-ada istilah **above / below / before / after** seperti di toolbar Writer.
+**Status: sudah diimplementasikan.** `table_structure` menerima
+`position: above | below | before | after` untuk `action="add"`, dipakai
+bersama `at_index` **atau** nama sel (`cell`, mis. `"B1"`). `above/below`
+hanya untuk baris, `before/after` hanya untuk kolom; `below/after` menjadi
+`at_index + 1`. Tanpa `position`, `at_index` tetap berarti "sisip sebelum
+indeks" dan tanpa `at_index` tetap menambah di akhir, jadi alias lama tidak
+berubah. `position` ditolak untuk `delete`; penghapusan kini juga boleh
+menarget `cell` sebagai pengganti `at_index`.
 
-Usulan: tambahkan parameter `position: above | below | before | after` yang
-dipakai bersama `at_index` atau nama sel, lalu diterjemahkan ke indeks sisipan
-UNO. `above/below` dipakai untuk baris, `before/after` untuk kolom.
+Target sel diresolusi dari enumerasi sel asli lewat `group_cell_names`, supaya
+sel merge/split tidak menggeser indeks (kasus #45). Hasil menyertakan
+`effective_index`. Smoke check `check_table_structure_position` menyisip baris
+dan kolom, lalu memeriksa isi tabel dan jumlah baris/kolom dari dokumen hidup
+lewat soket UNO.
+
+Rencana awal: tambahkan parameter `position: above | below | before | after`
+yang dipakai bersama `at_index` atau nama sel, lalu diterjemahkan ke indeks
+sisipan UNO. `above/below` dipakai untuk baris, `before/after` untuk kolom.
 
 ## 3. Alur kerja wajib
 
