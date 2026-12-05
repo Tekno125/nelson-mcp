@@ -46,13 +46,17 @@ it. A comparison made before the reopen does not see these changes.
 **Status**: Fixed for body text (Unreleased). Open for matches in tables.
 
 Offsets from `text_find` are the length of the body text before a point,
-as LibreOffice's `getString()` counts it: table cells and tracked deletions
-count, paragraph breaks count one each, equations and other objects anchored
-as characters count nothing. `text_get_range(scope="range")` and
-`text_apply_range(target="range")` used to move there with `goRight()`,
-which steps over objects too, so every range after an equation drifted.
-They now find the position by measuring (`ops.position_at`), and a range
-that starts or ends inside a table takes the whole table.
+as a text cursor's `getString()` counts it: table cells and tracked deletions
+count, a paragraph break counts **two** characters (`\r\n`), and objects
+anchored as characters count nothing. `ops.body_offsets()` used to add only
+one character per break, so every range after the first paragraph drifted
+one character per break, even in plain text with no equation. It now counts
+the break the same way the cursor does. `text_get_range(scope="range")` and
+`text_apply_range(target="range")` find the position by measuring
+(`ops.position_at`), and a range that starts or ends inside a table takes
+the whole table. `text_find(start=...)` also places its start by measuring;
+using `goRight()` there skipped the match at that very offset. Smoke checks
+`range offsets plain` and `ranges follow text_find` cover both cases.
 
 **Still open**: a `text_find` match inside a table cell reports an offset
 counted from the start of that cell, not of the body, so it cannot be used

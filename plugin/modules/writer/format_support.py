@@ -488,6 +488,11 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
                      case_sensitive=True):
     """Find occurrences of *search*, returning a list of
     ``{"start": int, "end": int, "text": str}`` dicts.
+
+    A nonzero *start* is placed by measuring, not by goRight(): goRight
+    counts a paragraph break differently from a cursor's getString(), so
+    searching from a text_find offset used to skip the match at that very
+    offset.
     """
     try:
         sd = model.createSearchDescriptor()
@@ -496,15 +501,13 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         sd.SearchCaseSensitive = case_sensitive
 
         text = model.getText()
-        cursor = text.createTextCursor()
-        cursor.gotoStart(False)
         if start > 0:
-            _GO_RIGHT_CHUNK = 8192
-            remaining = start
-            while remaining > 0:
-                n = min(remaining, _GO_RIGHT_CHUNK)
-                cursor.goRight(n, False)
-                remaining -= n
+            from plugin.modules.writer.ops import body_offsets, position_at
+            point = position_at(text, body_offsets(text), start)
+            cursor = text.createTextCursorByRange(point)
+        else:
+            cursor = text.createTextCursor()
+            cursor.gotoStart(False)
 
         # Searching finds tracked deletions too; flag those matches, as the
         # text no longer reads that way (GitHub #48).

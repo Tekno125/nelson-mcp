@@ -113,7 +113,8 @@ def get_text_cursor_at_range(model, start, end):
 def body_offsets(text):
     """[(element, is_table, start, end)] for the body, in text_find offsets.
 
-    A paragraph spans its getString() and is followed by one break. A
+    A paragraph spans its getString() and is followed by the two characters
+    that a text cursor's getString() reports for a paragraph break. A
     table's span is measured: the offset of the paragraph after it.
     """
     layout = []
@@ -132,7 +133,9 @@ def body_offsets(text):
             after_table = False
         end = offset + len(el.getString())
         layout.append([el, False, offset, end])
-        offset = end + 1
+        # A cursor's getString() reports a paragraph break as two characters
+        # (\r\n), which is also how text_find and document_length count it.
+        offset = end + 2
     if after_table:
         layout[-1][3] = layout[-1][2]
     return layout

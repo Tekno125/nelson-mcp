@@ -1919,6 +1919,51 @@ def check_ranges_follow_text_find(h):
             "changes")
 
 
+def check_range_offsets_plain(h):
+    """Plain multi-paragraph ranges land on text_find offsets.
+
+    cursor.getString() counts a paragraph break as two characters, but
+    body_offsets() used to add one, so every range after a break drifted.
+    The check above covers tables, equations and tracked changes; this one
+    isolates the plain case and the `start=` argument of text_find.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>Alpha beta.</p><p>Summary closes it.</p>"))
+
+    found = h.call("text_find", search="Summary")["ranges"][0]
+    part = h.call("text_get_range", scope="range", format="markdown",
+                  start=found["start"], end=found["end"])["content"]
+    if "Summary" not in part:
+        raise Fail("find offset did not land on the heading: %r" % part)
+
+    from_start = h.call("text_find", search="Summary",
+                        start=found["start"])["ranges"]
+    if not from_start or from_start[0]["start"] != found["start"]:
+        raise Fail("text_find(start=%s) missed the match: %s"
+                   % (found["start"], from_start))
+
+    hit = h.call("text_find", search="closes")["ranges"][0]
+    h.call("text_apply_range", target="range", start=hit["start"],
+           end=hit["end"], content="ends")
+    text = [p["text"] for p in
+            h.call("text_read", start_index=0, count=5)["paragraphs"]]
+    if not any(t == "Summary ends it." for t in text) \
+            or any("closes" in t for t in text):
+        raise Fail("range write missed its target: %r" % text)
+
+    # Control: with no paragraph break there is nothing to drift.
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>Alpha beta. Summary closes it.</p>"))
+    one = h.call("text_find", search="Summary")["ranges"][0]
+    part = h.call("text_get_range", scope="range", format="markdown",
+                  start=one["start"], end=one["end"])["content"]
+    if "Summary" not in part:
+        raise Fail("single-paragraph control broke: %r" % part)
+    return "multi-paragraph offsets land, start= finds, write clean; control ok"
+
+
 def check_listing_leaves_documents_alone(h):
     """Nelson reads a document without marking it modified or writing to it.
 
@@ -3104,6 +3149,7 @@ CHECKS = [
     ("equation tools (#49)", check_equation_tools),
     ("reads agree (#48, #49)", check_reads_agree),
     ("ranges follow text_find", check_ranges_follow_text_find),
+    ("range offsets plain", check_range_offsets_plain),
     ("open is active (#34)", check_open_is_active),
     ("open twice (#40)", check_open_twice),
     ("open answers questions", check_open_answers_questions),
