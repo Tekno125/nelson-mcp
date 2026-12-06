@@ -36,6 +36,28 @@ TARGET_HELP = (
     "paragraph_indices), or start and end for a character range."
 )
 
+# Nested source/target objects of text_clone_format use the same shape as
+# the top-level range parameters.
+RANGE_OBJECT = {
+    "type": "object",
+    "description": (
+        "One range: locator/paragraph_index (or paragraph_indices) for a "
+        "whole paragraph, or start and end for a character range."),
+    **TARGET_SCHEMA,
+}
+
+
+def _error(message):
+    return {"status": "error", "message": message, "retryable": False}
+
+
+def _resolve(ctx, spec):
+    """Return ``(ranges, error_response)``; exactly one is non-None."""
+    try:
+        return cfs.resolve_ranges(ctx, spec), None
+    except cfs.CharFormatError as exc:
+        return None, _error(str(exc))
+
 
 def _apply_changes(rng, changes):
     """Apply build_changes() output. Returns names that could not be set."""
@@ -49,6 +71,20 @@ def _apply_changes(rng, changes):
         except Exception:
             skipped.append(name)
     return skipped
+
+
+def _reset_direct(rng, names):
+    """Restore style defaults, skipping properties that are already default."""
+    reset, skipped = 0, []
+    for name in names:
+        if not cfs.is_direct(rng, name):
+            continue
+        try:
+            rng.setPropertyToDefault(name)
+            reset += 1
+        except Exception:
+            skipped.append(name)
+    return reset, skipped
 
 
 class TextCharFormat(ToolBase):
@@ -107,14 +143,11 @@ class TextCharFormat(ToolBase):
         try:
             changes = cfs.build_changes(properties, action)
         except cfs.CharFormatError as exc:
-            return {"status": "error", "message": str(exc),
-                    "retryable": False}
+            return _error(str(exc))
 
-        try:
-            ranges = cfs.resolve_ranges(ctx, kwargs)
-        except cfs.CharFormatError as exc:
-            return {"status": "error", "message": str(exc),
-                    "retryable": False}
+        ranges, error = _resolve(ctx, kwargs)
+        if error:
+            return error
 
         targets = []
         skipped_all = []
@@ -155,20 +188,10 @@ class TextCloneFormat(ToolBase):
     parameters = {
         "type": "object",
         "properties": {
-            "source": {
-                "type": "object",
-                "description": (
-                    "Source range: locator/paragraph_index for a whole "
-                    "paragraph, or start and end for a character range."),
-                **TARGET_SCHEMA,
-            },
+            "source": RANGE_OBJECT,
             "targets": {
                 "type": "array",
-                "items": {
-                    "type": "object",
-                    "description": "One target range, same keys as source.",
-                    **TARGET_SCHEMA,
-                },
+                "items": RANGE_OBJECT,
                 "description": "Non-empty list of ranges to format.",
             },
         },
@@ -181,17 +204,13 @@ class TextCloneFormat(ToolBase):
         source_spec = kwargs.get("source")
         targets_spec = kwargs.get("targets")
         if not isinstance(targets_spec, list) or not targets_spec:
-            return {"status": "error", "retryable": False,
-                    "message": "targets must be a non-empty array."}
+            return _error("targets must be a non-empty array.")
 
-        try:
-            source_ranges = cfs.resolve_ranges(ctx, source_spec)
-        except cfs.CharFormatError as exc:
-            return {"status": "error", "message": str(exc),
-                    "retryable": False}
+        source_ranges, error = _resolve(ctx, source_spec)
+        if error:
+            return error
         if len(source_ranges) != 1:
-            return {"status": "error", "retryable": False,
-                    "message": "source must be a single range."}
+            return _error("source must be a single range.")
 
         pairs = cfs.properties_to_copy(source_ranges[0])
         if not pairs:
@@ -201,11 +220,9 @@ class TextCloneFormat(ToolBase):
         applied = 0
         skipped = []
         for spec in targets_spec:
-            try:
-                ranges = cfs.resolve_ranges(ctx, spec)
-            except cfs.CharFormatError as exc:
-                return {"status": "error", "message": str(exc),
-                        "retryable": False}
+            ranges, error = _resolve(ctx, spec)
+            if error:
+                return error
             for rng in ranges:
                 for name in _apply_changes(rng, pairs):
                     skipped.append(name)
@@ -250,11 +267,9 @@ class TextClearFormat(ToolBase):
     is_mutation = True
 
     def execute(self, ctx, **kwargs):
-        try:
-            ranges = cfs.resolve_ranges(ctx, kwargs)
-        except cfs.CharFormatError as exc:
-            return {"status": "error", "message": str(exc),
-                    "retryable": False}
+        ranges, error = _resolve(ctx, kwargs)
+        if error:
+            return error
 
         names = list(cfs.CLONE_CHAR_PROPERTIES)
         if kwargs.get("include_paragraph"):
@@ -263,19 +278,9 @@ class TextClearFormat(ToolBase):
         reset = 0
         skipped = []
         for rng in ranges:
-            for name in names:
-                try:
-                    state = rng.getPropertyState(name)
-                except Exception:
-                    skipped.append(name)
-                    continue
-                if cfs._property_state_name(state) == "DEFAULT_VALUE":
-                    continue
-                try:
-                    rng.setPropertyToDefault(name)
-                    reset += 1
-                except Exception:
-                    skipped.append(name)
+            count, failed = _reset_direct(rng, names)
+            reset += count
+            skipped.extend(failed)
 
         result = {"status": "ok", "count": len(ranges), "reset": reset}
         if skipped:

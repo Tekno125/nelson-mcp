@@ -116,10 +116,21 @@ def _enum_name(table, value, fallback):
         return fallback
 
 
-def _normalise_properties(properties):
-    """Validate the readable properties dict. Returns it unchanged.
+def _choice(label, value, table):
+    """Validate an enum name; ``None`` means 'none' for remove calls."""
+    if value is None:
+        value = "none"
+    if not isinstance(value, str) or value not in table:
+        raise CharFormatError(
+            "%s must be one of %s, got %r"
+            % (label, ", ".join(sorted(table)), value))
+    return value
 
-    ``underline`` may be a style name or ``{"style": ..., "color": ...}``.
+
+def _normalise_properties(properties):
+    """Validate the readable properties dict and resolve colours to ints.
+
+    ``underline`` may be a style name or ``{"style": ..., "color": ...}``;
     ``highlight`` is a colour or ``none``. Every other key is an enum name.
     """
     if not isinstance(properties, dict) or not properties:
@@ -134,39 +145,21 @@ def _normalise_properties(properties):
     for key, value in properties.items():
         if key == "underline":
             if isinstance(value, dict):
-                style = value.get("style", "single")
+                style = _choice("underline.style", value.get("style", "single"),
+                                UNDERLINE)
                 raw_color = value.get("color")
-                if raw_color is not None:
-                    parse_color(raw_color, "underline.color")
-                if style not in UNDERLINE:
-                    raise CharFormatError(
-                        "underline.style must be one of %s, got %r"
-                        % (", ".join(sorted(UNDERLINE)), style))
-                normalised[key] = {"style": style, "color": raw_color}
+                colour = (parse_color(raw_color, "underline.color")
+                          if raw_color is not None else None)
+                normalised[key] = {"style": style, "color": colour}
             else:
-                if value is None:
-                    value = "none"
-                if value not in UNDERLINE:
-                    raise CharFormatError(
-                        "underline must be one of %s, got %r"
-                        % (", ".join(sorted(UNDERLINE)), value))
-                normalised[key] = {"style": value, "color": None}
+                normalised[key] = {
+                    "style": _choice("underline", value, UNDERLINE),
+                    "color": None,
+                }
         elif key == "strike":
-            if value is None:
-                value = "none"
-            if value not in STRIKE:
-                raise CharFormatError(
-                    "strike must be one of %s, got %r"
-                    % (", ".join(sorted(STRIKE)), value))
-            normalised[key] = value
+            normalised[key] = _choice("strike", value, STRIKE)
         elif key == "script":
-            if value is None:
-                value = "none"
-            if value not in SCRIPT:
-                raise CharFormatError(
-                    "script must be one of %s, got %r"
-                    % (", ".join(sorted(SCRIPT)), value))
-            normalised[key] = value
+            normalised[key] = _choice("script", value, SCRIPT)
         elif key == "highlight":
             if value is None or (isinstance(value, str)
                                  and value.lower() == "none"):
@@ -199,9 +192,7 @@ def build_changes(properties, action):
                 changes.append(("CharUnderline", UNDERLINE[spec["style"]]))
                 if spec["color"] is not None:
                     changes.append(("CharUnderlineHasColor", True))
-                    changes.append(("CharUnderlineColor",
-                                    parse_color(spec["color"],
-                                                "underline.color")))
+                    changes.append(("CharUnderlineColor", spec["color"]))
                 else:
                     changes.append(("CharUnderlineHasColor", False))
         elif key == "strike":
@@ -223,21 +214,23 @@ def build_changes(properties, action):
     return tuple(changes)
 
 
+def _read_prop(rng, name, default=None):
+    """Read a UNO property that may be absent on some range types."""
+    try:
+        return rng.getPropertyValue(name)
+    except Exception:
+        return default
+
+
 def read_state(rng):
     """Report the four features from a live UNO text range."""
-    def get(name, default=None):
-        try:
-            return rng.getPropertyValue(name)
-        except Exception:
-            return default
-
-    under = get("CharUnderline", 0)
-    has_color = bool(get("CharUnderlineHasColor", False))
-    under_color = color_back(get("CharUnderlineColor", -1))
-    strike = get("CharStrikeout", 0)
-    esc = get("CharEscapement", 0)
-    height = get("CharEscapementHeight", 100)
-    high = color_back(get("CharHighlight", -1))
+    under = _read_prop(rng, "CharUnderline", 0)
+    has_color = bool(_read_prop(rng, "CharUnderlineHasColor", False))
+    under_color = color_back(_read_prop(rng, "CharUnderlineColor", -1))
+    strike = _read_prop(rng, "CharStrikeout", 0)
+    esc = _read_prop(rng, "CharEscapement", 0)
+    height = _read_prop(rng, "CharEscapementHeight", 100)
+    high = color_back(_read_prop(rng, "CharHighlight", -1))
 
     try:
         key = (int(esc), int(height))
@@ -263,6 +256,15 @@ def _property_state_name(state):
     return getattr(state, "value", state)
 
 
+def is_direct(obj, name):
+    """True when *name* is hard formatting on *obj*, not inherited."""
+    try:
+        state = obj.getPropertyState(name)
+    except Exception:
+        return False
+    return _property_state_name(state) != "DEFAULT_VALUE"
+
+
 def properties_to_copy(source):
     """Return ``(name, value)`` pairs that are direct formatting on *source*.
 
@@ -271,46 +273,34 @@ def properties_to_copy(source):
     """
     pairs = []
     for name in CLONE_CHAR_PROPERTIES:
-        try:
-            state = source.getPropertyState(name)
-        except Exception:
+        if not is_direct(source, name):
             continue
-        if _property_state_name(state) == "DEFAULT_VALUE":
-            continue
-        try:
-            pairs.append((name, source.getPropertyValue(name)))
-        except Exception:
-            continue
+        value = _read_prop(source, name)
+        if value is not None:
+            pairs.append((name, value))
     return tuple(pairs)
 
 
-def resolve_ranges(ctx, spec):
-    """Resolve one target spec to UNO text ranges.
-
-    A spec accepts either ``start`` + ``end`` (document-wide character
-    offsets, the same coordinates as ``text_get_range(scope='range')``) or
-    ``locator`` / ``paragraph_index`` / ``paragraph_indices`` for whole
-    paragraphs. Mixing both is refused rather than guessed.
-    """
+def _range_from_offsets(ctx, start, end):
+    """One cursor for document-wide ``[start, end)`` character offsets."""
     from plugin.modules.writer.ops import get_text_cursor_at_range
+
+    if start is None or end is None:
+        raise CharFormatError("start and end must be provided together.")
+    try:
+        start, end = int(start), int(end)
+    except (TypeError, ValueError):
+        raise CharFormatError("start and end must be integers.")
+    rng = get_text_cursor_at_range(ctx.doc, start, end)
+    if rng is None:
+        raise CharFormatError("invalid character range.")
+    return [rng]
+
+
+def _ranges_from_targets(ctx, spec):
+    """Whole paragraphs addressed by locator or index."""
     from plugin.modules.writer.paragraph_support import (
         get_paragraph, is_paragraph, target_indices)
-
-    if not isinstance(spec, dict):
-        raise CharFormatError("target must be an object.")
-
-    start, end = spec.get("start"), spec.get("end")
-    if start is not None or end is not None:
-        if start is None or end is None:
-            raise CharFormatError("start and end must be provided together.")
-        try:
-            start, end = int(start), int(end)
-        except (TypeError, ValueError):
-            raise CharFormatError("start and end must be integers.")
-        rng = get_text_cursor_at_range(ctx.doc, start, end)
-        if rng is None:
-            raise CharFormatError("invalid character range.")
-        return [rng]
 
     try:
         indices = target_indices(spec, ctx)
@@ -330,3 +320,19 @@ def resolve_ranges(ctx, spec):
                 "Locator points to a non-paragraph object at index %d." % index)
         ranges.append(paragraph)
     return ranges
+
+
+def resolve_ranges(ctx, spec):
+    """Resolve one target spec to UNO text ranges.
+
+    A spec accepts either ``start`` + ``end`` (document-wide character
+    offsets, the same coordinates as ``text_get_range(scope='range')``) or
+    ``locator`` / ``paragraph_index`` / ``paragraph_indices`` for whole
+    paragraphs. Mixing both is refused rather than guessed.
+    """
+    if not isinstance(spec, dict):
+        raise CharFormatError("target must be an object.")
+    start, end = spec.get("start"), spec.get("end")
+    if start is not None or end is not None:
+        return _range_from_offsets(ctx, start, end)
+    return _ranges_from_targets(ctx, spec)
