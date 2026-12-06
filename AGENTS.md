@@ -29,6 +29,18 @@ apply/get); `tools/numbering_convert.py` adds `text_numbering_convert` (strip a
 typed number from targeted paragraphs with a UNO cursor, then apply real
 numbering in one tool call / one undo step). Shared UNO helpers moved to
 `plugin/modules/writer/paragraph_support.py`.
+`tools/char_format.py` adds `text_char_format` (underline with optional
+colour, strikethrough, sub/superscript and highlighting on an existing range;
+`action: apply|remove|get`), `text_clone_format` (copy direct `Char*`
+properties from a source range to targets, skipping style defaults) and
+`text_clear_format` (`XPropertyState.setPropertyToDefault` on character
+properties, optional `include_paragraph`). Highlight uses `CharHighlight`
+(Writer's Highlighting Color button), **not** `CharBackColor`; these tools
+never rewrite HTML because that would replace the text and lose comments
+and fields in the range. Shared maps/validation live in
+`plugin/modules/writer/char_format_support.py` (no UNO import at module
+level, like `style_props.py`). A target is required via
+locator/paragraph_index/paragraph_indices or document-wide `start`/`end`.
 `style_props.py` extends `style_set` with style-level indents
 (`indent_before_text`, `indent_first_line`, `same_style_no_space`,
 `activate_page`) and CellStyles `border`/`padding`/`cell_background`; one

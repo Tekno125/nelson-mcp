@@ -1588,6 +1588,81 @@ def check_numbering_convert(h):
     return "typed numbers stripped; UNO saw real numbering; one undo restored both"
 
 
+def check_char_format(h):
+    """Direct character formatting seen from outside Nelson, not from its reply."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full",
+           content="Alpha beta.\nGamma delta.")
+
+    def uno_props(start, length):
+        # Offsets are plain character positions: no tables or anchored objects
+        # in this scratch document, so goRight() does not drift.
+        body = (
+            "d=desktop.getCurrentComponent()\n"
+            "t=d.getText()\n"
+            "c=t.createTextCursorByRange(t.getStart())\n"
+            "c.goRight(%d,False)\n"
+            "c.goRight(%d,True)\n"
+            "print(json.dumps([c.getPropertyValue('CharUnderline'),"
+            "c.getPropertyValue('CharStrikeout'),"
+            "c.getPropertyValue('CharEscapement'),"
+            "c.getPropertyValue('CharHighlight'),"
+            "c.getString()]))\n" % (start, length))
+        return h.uno_run(body)
+
+    applied = h.call(
+        "text_char_format", start=0, end=5, action="apply",
+        properties={"underline": "single", "strike": "single",
+                    "script": "super", "highlight": "#FFFF00"})
+    if applied.get("status") != "ok":
+        raise Fail("text_char_format apply failed: %s" % applied)
+    after = applied["targets"][0]["after"]
+    if (after["underline"], after["strike"], after["script"],
+            after["highlight"]) != (
+            "single", "single", "super", "#FFFF00"):
+        raise Fail("text_char_format reported %s" % after)
+
+    live = uno_props(0, 5)
+    if live is None:
+        return "SKIPPED — uno module unavailable for the out-of-band check"
+    if live != [1, 1, 33, 0xFFFF00, "Alpha"]:
+        raise Fail("live UNO character properties are %s" % live)
+    untouched = uno_props(6, 4)
+    if untouched is None or untouched[:4] != [0, 0, 0, -1]:
+        raise Fail("formatting leaked outside the target range: %s" % untouched)
+
+    before = h.uno_record_changes()
+    got = h.call("text_char_format", start=0, end=5, action="get")
+    after_record = h.uno_record_changes()
+    if got.get("status") != "ok":
+        raise Fail("text_char_format get failed: %s" % got)
+    if before is not None and after_record is not None and any(
+            v for _, v in after_record):
+        raise Fail("a character-format read turned on change recording")
+
+    cloned = h.call("text_clone_format", source={"start": 0, "end": 5},
+                    targets=[{"start": 6, "end": 10}])
+    if cloned.get("status") != "ok" or not cloned.get("copied"):
+        raise Fail("text_clone_format failed: %s" % cloned)
+    live_clone = uno_props(6, 4)
+    if live_clone is None or live_clone[:4] != [1, 1, 33, 0xFFFF00]:
+        raise Fail("clone did not reach the live document: %s" % live_clone)
+
+    cleared = h.call("text_clear_format", start=0, end=5)
+    if cleared.get("status") != "ok":
+        raise Fail("text_clear_format failed: %s" % cleared)
+    live_cleared = uno_props(0, 5)
+    if live_cleared is None or live_cleared[:4] != [0, 0, 0, -1]:
+        raise Fail("clear did not restore style defaults: %s" % live_cleared)
+    # Clearing the source must not clear a range that merely inherited it.
+    live_clone = uno_props(6, 4)
+    if live_clone is None or live_clone[:4] != [1, 1, 33, 0xFFFF00]:
+        raise Fail("clear removed formatting from the cloned range: %s"
+                   % live_clone)
+    return "underline/strike/script/highlight, clone and clear verified via UNO"
+
+
 def _texts(h):
     read = h.call("text_read", start_index=0, count=20)
     return [p.get("text", "") for p in read.get("paragraphs") or []]
@@ -3253,6 +3328,7 @@ CHECKS = [
     ("table structure position", check_table_structure_position),
     ("table cells merge/split (#2.9)", check_table_cells_merge_split),
     ("table size optimize (#2.7)", check_table_size),
+    ("direct character formatting (#2.11)", check_char_format),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

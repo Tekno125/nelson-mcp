@@ -351,6 +351,51 @@ Rencana awal: tambahkan parameter `position: above | below | before | after`
 yang dipakai bersama `at_index` atau nama sel, lalu diterjemahkan ke indeks
 sisipan UNO. `above/below` dipakai untuk baris, `before/after` untuk kolom.
 
+### 2.11 Formatting karakter langsung: underline, strike, sub/sup, highlight, clone, clear
+
+**Status: sudah diimplementasikan** di
+`plugin/modules/writer/tools/char_format.py`; helper bersama di
+`plugin/modules/writer/char_format_support.py`. Keputusan: **UNO langsung**,
+bukan HTML. Menulis ulang HTML memang bisa memetakan `<u>`, `<s>`, `<sub>`,
+`<sup>` dan `background-color`, tetapi itu menimpa teks pada range dan bisa
+kehilangan komentar/field di dalamnya.
+
+Bentuk tool:
+
+```
+text_char_format
+├─ action: apply | remove | get
+├─ locator / paragraph_index / paragraph_indices   (seluruh paragraf)
+│  atau start + end                                 (offset karakter global)
+└─ properties: {
+     underline: "single" | "double" | ... | {style, color:"#RRGGBB"},
+     strike:    "none" | "single" | "double" | "bold" | "slash" | "x",
+     script:    "none" | "super" | "sub",
+     highlight: "#RRGGBB" | "none"
+   }
+
+text_clone_format
+├─ source: {locator/paragraph_index | start+end}
+└─ targets: [ {locator/paragraph_index | start+end}, ... ]
+
+text_clear_format
+├─ locator / paragraph_index / paragraph_indices / start+end
+└─ include_paragraph: true   // opsional, reset Para* juga
+```
+
+Implementasi UNO: `CharUnderline` (+`CharUnderlineHasColor`/`Color`),
+`CharStrikeout`, `CharEscapement` + `CharEscapementHeight` (preset Writer:
+33/−8 dengan tinggi 58), dan **`CharHighlight`** — bukan `CharBackColor`,
+karena yang diinginkan tombol *Character Highlighting Color* di Writer dan
+kompatibilitas Word. `remove`/`clear` memakai
+`XPropertyState.setPropertyToDefault()`. `text_clone_format` hanya menyalin
+properti yang berstatus `DIRECT`/`AMBIGUOUS`, supaya properti yang diwariskan
+style tidak berubah menjadi hard attribute di target. Tes Python murni ada di
+`tests/test_char_format_tools.py`; smoke check `check_char_format` membaca
+langsung properti dari dokumen hidup lewat soket UNO, memeriksa format tidak
+bocor ke luar range, dan membuktikan `action="get"` tidak menyalakan change
+recording.
+
 ## 3. Alur kerja wajib
 
 Setiap fitur baru: tool baru di `tools/` → tes Python murni di `tests/` →
