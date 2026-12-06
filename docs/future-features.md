@@ -199,25 +199,56 @@ dan bantalan sel (`CellStyles`), indentasi paragraf pada tingkat gaya
 
 ### 2.7 Optimize Size pada tabel
 
-Menu **Optimize Size** di toolbar Writer Table berisi empat perintah:
+**Status: sudah diimplementasikan** di
+`plugin/modules/writer/tools/table_size.py` (header Apache-2.0 Tekno125).
+Toolbar **Optimize Size** di Writer berisi **enam** perintah — bukan empat
+(catatan awal yang hanya empat melupakan dua perintah `SetMinimal*`):
 
-| Perintah | Status di Nelson |
-|---|---|
-| Distribute Columns Evenly | **Ada** lewat `table_set(equal_columns=true)` |
-| Optimal Column Width | **Belum ada** |
-| Optimal Row Height | **Belum ada** |
-| Distribute Rows Evenly | **Belum ada** |
-
-Usulan tool `table_size`:
+| Perintah toolbar | `action` | Perintah `.uno:` |
+|---|---|---|
+| Set Minimal Row Height | `minimal_row_height` | `.uno:SetMinimalRowHeight` |
+| Set Minimal Column Width | `minimal_column_width` | `.uno:SetMinimalColumnWidth` |
+| Set Optimal Row Height | `optimal_row_height` | `.uno:SetOptimalRowHeight` |
+| Set Optimal Column Width | `optimal_column_width` | `.uno:SetOptimalColumnWidth` |
+| Distribute Rows Evenly | `distribute_rows` | `.uno:DistributeRows` |
+| Distribute Columns Evenly | `distribute_columns` | `.uno:DistributeColumns` |
 
 ```
 table_size
 ├─ table_name
-└─ action: optimal_columns | optimal_rows | even_columns | even_rows
+└─ action: minimal_row_height | minimal_column_width |
+           optimal_row_height | optimal_column_width |
+           distribute_rows | distribute_columns
 ```
 
-Implementasi UNO: properti kolom `OptimalWidth = True`, properti baris
-`OptimalHeight = True`, dan penyesuaian `Height` tiap baris untuk pemerataan.
+`table_set(equal_columns=true)` tetap berfungsi seperti sebelumnya; keenam
+perintah juga tersedia lewat satu `table_size` agar perilakunya identik dengan
+toolbar.
+
+Implementasi: **bukan properti UNO**. Introspeksi langsung membuktikan objek
+baris Writer (`com.sun.star.text.TextTableRow`) hanya punya `Height`,
+`IsAutoHeight`, `TableColumnSeparators`, dan `WidthType`; objek kolom Writer
+tidak tersedia (`getColumns().getByIndex(0)` mengembalikan `None`). Properti
+`OptimalWidth`/`OptimalHeight` memang ada di UNO, tetapi milik service
+`com.sun.star.table.TableColumn`/`TableRow` (Calc), dan pemakaiannya pada Writer
+menimbulkan `UnknownPropertyException`. `IsAutoHeight` juga bukan pengganti
+perintah sekali jalan "Optimal Row Height".
+
+Karena itu `table_size` memakai `DispatchHelper.executeDispatch()` pada frame
+dokumen, seperti tombol toolbar. Selection harus berupa `XTextTableCursor`
+yang dicakupkan ke seluruh tabel (`A1:<sel_terakhir>`):
+`controller.select(table)` menghasilkan `SwXTextRanges` dan dispatch tidak
+berubah apa pun. Selection lama disimpan dan dipulihkan setelah dispatch.
+Perintah ini juga bekerja pada tabel irregular — sel terakhir dipilih dari
+`table.getCellNames()` (baris/kolom maksimum, nama bertitik dari split tetap
+bisa dipakai).
+
+Respons memuat `geometry_before`/`geometry_after` (tinggi baris dalam mm,
+flag auto-height, separator kolom) dan `changed`. Unit test:
+`tests/test_table_size_tools.py`. Smoke check `check_table_size` membaca
+tinggi/separator dari dokumen hidup lewat soket UNO: `distribute_rows` harus
+merata, `optimal_*`/`minimal_*` harus mengubah geometry,
+`distribute_columns` harus meratakan separator, dan aksi tidak valid ditolak.
 Jangan menyunting XML tabel secara langsung.
 
 ### 2.8 Alignment vertikal sel tabel

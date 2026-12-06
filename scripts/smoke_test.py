@@ -2845,6 +2845,119 @@ def check_table_cells_merge_split(h):
             "targetable; bad ranges refused")
 
 
+def check_table_size(h):
+    """table_size runs all six Optimize Size commands; UNO sees the geometry."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>Body.</p><table>"
+        "<tr><td>x</td><td>a much much longer text</td><td>z</td></tr>"
+        "<tr><td>x</td><td>y</td><td>z</td></tr>"
+        "<tr><td>x</td><td>y</td><td>z</td></tr></table>"))
+    listed = h.call("table_list")
+    if not listed.get("tables"):
+        raise Fail("no table was created: %s" % listed)
+    name = listed["tables"][0]["name"]
+    prefix = (FIND_WRITER_DOC
+              + "t=d.getTextTables().getByName(%r)\n" % name)
+
+    def snapshot():
+        return h.uno_run(
+            prefix
+            + "r=t.getRows()\n"
+            + "print(json.dumps({'heights':[r.getByIndex(i).getPropertyValue("
+            "'Height') for i in range(r.getCount())],"
+            "'auto':[bool(r.getByIndex(i).getPropertyValue('IsAutoHeight')) "
+            "for i in range(r.getCount())],"
+            "'seps':[s.Position for s in t.getPropertyValue("
+            "'TableColumnSeparators')],"
+            "'rel':t.getPropertyValue('TableColumnRelativeSum')}))\n")
+
+    def set_heights(values):
+        body = prefix + "r=t.getRows()\n"
+        for index, height in enumerate(values):
+            body += ("q=r.getByIndex(%d); "
+                     "q.setPropertyValue('IsAutoHeight',False); "
+                     "q.setPropertyValue('Height',%d)\n" % (index, height))
+        return h.uno_run(body + "print(json.dumps('ok'))\n")
+
+    start = snapshot()
+    if start is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if len(start["heights"]) != 3 or len(start["seps"]) != 2:
+        raise Fail("unexpected starting geometry: %s" % start)
+
+    for action in ("distribute_rows", "optimal_row_height",
+                   "minimal_row_height"):
+        if set_heights([1000, 2000, 3000]) is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        before = snapshot()
+        result = h.call("table_size", table_name=name, action=action)
+        if result.get("status") != "ok":
+            raise Fail("%s failed: %s" % (action, result))
+        after = snapshot()
+        if after is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        if action == "distribute_rows":
+            if max(after["heights"]) - min(after["heights"]) > 20:
+                raise Fail("distribute_rows left uneven UNO heights: %s"
+                           % after["heights"])
+            reported = result.get("geometry_after", {}).get("row_heights_mm")
+            expected = [round(value / 100.0, 2) for value in after["heights"]]
+            if reported != expected:
+                raise Fail("reported heights %s != UNO %s"
+                           % (reported, expected))
+        elif action == "optimal_row_height":
+            if after["heights"] == before["heights"]:
+                raise Fail("optimal_row_height changed nothing: %s"
+                           % after["heights"])
+        elif not any(after["auto"]):
+            raise Fail("minimal_row_height left no auto-height row: %s"
+                       % after["auto"])
+
+    applied = h.call("table_size", table_name=name,
+                     action="optimal_column_width")
+    if applied.get("status") != "ok":
+        raise Fail("optimal_column_width failed: %s" % applied)
+    uneven = snapshot()
+    if uneven is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if uneven["seps"] == start["seps"]:
+        raise Fail("optimal_column_width changed no separator: %s"
+                   % uneven["seps"])
+
+    applied = h.call("table_size", table_name=name,
+                     action="distribute_columns")
+    if applied.get("status") != "ok":
+        raise Fail("distribute_columns failed: %s" % applied)
+    even = snapshot()
+    if even is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    expected = [round(even["rel"] * (i + 1) / 3)
+                for i in range(len(even["seps"]))]
+    if any(abs(got - want) > 20
+           for got, want in zip(even["seps"], expected)):
+        raise Fail("distribute_columns separators %s != even %s"
+                   % (even["seps"], expected))
+
+    applied = h.call("table_size", table_name=name,
+                     action="minimal_column_width")
+    if applied.get("status") != "ok":
+        raise Fail("minimal_column_width failed: %s" % applied)
+    minimal = snapshot()
+    if minimal is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if minimal["seps"] == even["seps"]:
+        raise Fail("minimal_column_width changed no separator: %s"
+                   % minimal["seps"])
+
+    bad = h.call("table_size", table_name=name, action="sideways")
+    if bad.get("status") == "ok" or bad.get("retryable") is not False:
+        raise Fail("an invalid action was accepted: %s" % bad)
+    return ("all six Optimize Size commands ran; UNO saw even rows, optimal "
+            "and minimal geometry, even columns; bad action refused")
+
+
 def check_review_changes(h):
     """Tracked changes can be read and paged; page count is known (#2636).
 
@@ -3139,6 +3252,7 @@ CHECKS = [
     ("table get/vertical", check_table_get_vertical),
     ("table structure position", check_table_structure_position),
     ("table cells merge/split (#2.9)", check_table_cells_merge_split),
+    ("table size optimize (#2.7)", check_table_size),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

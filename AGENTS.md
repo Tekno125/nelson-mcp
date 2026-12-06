@@ -52,6 +52,17 @@ but C++ source and the smoke check prove it). `count` is the total number of
 pieces; UNO gets `count-1` because `splitRange(nCount, ...)` counts only the
 added cells. Equal proportions is skipped in v1; the response carries
 `cells_before`/`cells_after`/`added`/`removed` instead of guessed names.
+`tools/table_size.py` adds `table_size` with the six Optimize Size commands
+(`minimal_row_height`, `minimal_column_width`, `optimal_row_height`,
+`optimal_column_width`, `distribute_rows`, `distribute_columns`). Writer text
+tables have no UNO property for these (`OptimalWidth`/`OptimalHeight` belong to
+Calc services; Writer's `getColumns().getByIndex()` is `None`), so the tool
+dispatches `.uno:` commands via `DispatchHelper`. `controller.select(table)` is
+NOT enough — dispatch silently does nothing; select an `XTextTableCursor`
+covering the whole table (`createCursorByCellName('A1')` +
+`gotoCellByName(last, True)`) and restore the old selection afterwards. Works
+on irregular tables; response carries `geometry_before`/`geometry_after`.
+`table_set(equal_columns=true)` is unchanged.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it
@@ -60,7 +71,7 @@ Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
 `tests/test_table_get_tools.py`, `tests/test_table_structure_tools.py`,
-`tests/test_table_cells_tools.py`,
+`tests/test_table_cells_tools.py`, `tests/test_table_size_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
 `tests/test_fork_suspected_bugs.py` (all confirmed bugs fixed; remaining tests
 document limits). All are auto-discovered; no registry edit needed. No inch
