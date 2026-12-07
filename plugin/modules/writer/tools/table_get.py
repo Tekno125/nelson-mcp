@@ -10,7 +10,8 @@ in table_border(action='get') — this tool does not merge the two.
 
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.tools.tables import (
-    _irregular, table_rows, VERTICAL_ALIGN, VERTICAL_FALLBACK)
+    _irregular, read_table_data, table_rows, VERTICAL_ALIGN,
+    VERTICAL_FALLBACK)
 
 _HORIZONTAL = {
     "none": "NONE", "right": "RIGHT", "center": "CENTER",
@@ -91,6 +92,7 @@ class TableGet(ToolBase):
         "Read a Writer table's shape and layout: row/column counts, cell "
         "names for irregular tables, width_mm, horizontal alignment, repeat "
         "header, background colour and per-cell vertical alignment. "
+        "include_content=true adds the cell strings as a 2D array (data). "
         "include_cells=true adds the vertical alignment of each cell. "
         "Borders and padding are read separately by table_border(action='get')."
     )
@@ -100,6 +102,14 @@ class TableGet(ToolBase):
             "table_name": {
                 "type": "string",
                 "description": "The table name from table_list.",
+            },
+            "include_content": {
+                "type": "boolean",
+                "description": (
+                    "Include cell strings as a 2D array in 'data' "
+                    "(default: false). For merged/split cells the rows are "
+                    "not rectangular — see cell_names."
+                ),
             },
             "include_cells": {
                 "type": "boolean",
@@ -162,6 +172,13 @@ class TableGet(ToolBase):
         if _irregular(rows):
             result["irregular"] = True
             result["cell_names"] = rows
+            if kwargs.get("include_content"):
+                result["note"] = (
+                    "Rows have different numbers of cells (merged or split "
+                    "cells), so data is not a rectangular grid. cell_names "
+                    "gives each cell's name, for table_write_cell.")
+        if kwargs.get("include_content"):
+            result["data"] = read_table_data(table, rows)
         if kwargs.get("include_cells"):
             result["cells"] = cells
         return result

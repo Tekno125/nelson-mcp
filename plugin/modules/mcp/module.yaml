@@ -21,7 +21,9 @@ config:
       - value: writer-edit
         label: "Writer Edit (25 tools)"
       - value: writer-read
-        label: "Writer Read-only (15 tools)"
+        label: "Writer Read-only (16 tools)"
+      - value: writer-fork
+        label: "Writer Fork (6 formatting tools)"
       - value: calc
         label: "Calc (20 tools)"
       - value: gallery

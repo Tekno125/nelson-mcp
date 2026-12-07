@@ -49,8 +49,11 @@ every family once because Writer creates `CellStyles` lazily.
 `table_set` also accepts `vertical: top|center|bottom` and writes cell
 `VertOrient` (UNO constants with documented fallback). New tool
 `tools/table_get.py` reports a table's shape and layout plus per-cell vertical
-alignment (`include_cells=true`); borders/padding stay in
-`table_border(action="get")` — do not merge the two.
+alignment (`include_cells=true`) and, with `include_content=true`, the cell
+strings as a 2D array — the shared `read_table_data()` helper in `tables.py`
+is also used by `table_list(table_name=...)`, which keeps reading contents
+without layout. Borders/padding stay in `table_border(action="get")` — do not
+merge the two.
 `table_structure` also accepts `position: above|below|before|after` (add only)
 with `at_index` or a `cell` name; `group_cell_names` resolves cell targets so
 merged/split cells do not shift the index. Without `position`, old `at_index`
@@ -99,10 +102,12 @@ left unchanged. Context: `dev/bugs/fork-validation-gaps.md`.
 `mode` (single/1.15/1.5/double), and `text_numbering` rejects non-numeric
 `level`/`start` cleanly. Bug notes are indexed in `dev/bugs/README.md`;
 details and fix status live in `dev/bugs/fork-validation-gaps.md`.
-Remaining planned features are in `docs/future-features.md` (numbering Position,
-tab stops, one-step manual-number conversion, table-cell targeting, style
-properties). Local bug fixes: `table_delete` falls back to the body text when a
-table anchor has no `getText()`; nav table discovery uses the body element
+All features tracked in `docs/future-features.md` are implemented (numbering
+Position, tab stops, one-step manual-number conversion, table-cell targeting,
+style properties, table size/cells/borders, direct character formatting); that
+file records each one's status.
+Local bug fixes: `table_delete` falls back to the body text when a table anchor
+has no `getText()`; nav table discovery uses the body element
 enumeration (`document.find_table_paragraph_index`) because a table anchor is
 not a paragraph range; `table_border(action="get")` reads both cell
 `TopBorder`/etc. and the table's `TableBorder2`. Nav tools inside one
@@ -333,6 +338,14 @@ Key endpoints on `http://localhost:8766`:
 - `POST /api/debug` — debug actions: eval, call_tool, trigger, services (requires `debug.enable_api = true`)
 
 > Both `/api/config` and `/api/debug` are **disabled by default**. Enable them in Options.
+
+Custom MCP endpoint presets live in `plugin/modules/mcp/__init__.py` (`PRESETS`)
+and are **static lists**: adding a tool never adds it to a preset. The upstream
+`writer-edit`/`writer-read` lists predate the fork tools, so `writer-fork`
+covers six fork formatting tools and `table_get` was added to `writer-read`.
+A preset only curates `tools/list` — it is not a read-only/security boundary,
+so dual-mode tools with `action="get"` were deliberately kept out of
+`writer-read` (the same tool could also apply edits).
 
 ## Verifying a change
 

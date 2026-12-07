@@ -22,7 +22,8 @@ class ListTables(ToolBase):
     description = (
         "List the text tables in the document with their names and "
         "dimensions (rows x cols). Give table_name to read that table's "
-        "cell contents instead, as a 2D array."
+        "cell contents instead, as a 2D array. For contents together with "
+        "layout in one call, use table_get(include_content=true)."
     )
     parameters = {
         "type": "object",
@@ -57,6 +58,18 @@ class ListTables(ToolBase):
                 entry["irregular"] = True
             tables.append(entry)
         return {"status": "ok", "tables": tables, "count": len(tables)}
+
+
+def read_table_data(table, rows=None):
+    """Return a Writer table's cell strings as a list of rows.
+
+    ``rows`` is the grouped cell-name list from ``table_rows()``; pass it when
+    the caller already computed it (table_get needs the same rows for shape).
+    """
+    if rows is None:
+        rows = table_rows(table)
+    return [[table.getCellByName(name).getString() for name in row]
+            for row in rows]
 
 
 class ReadTable(ToolBase):
@@ -95,8 +108,7 @@ class ReadTable(ToolBase):
 
         table = tables_sup.getByName(table_name)
         rows = table_rows(table)
-        data = [[table.getCellByName(n).getString() for n in row]
-                for row in rows]
+        data = read_table_data(table, rows)
         result = {
             "status": "ok",
             "table_name": table_name,

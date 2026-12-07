@@ -21,6 +21,9 @@ class Cell:
     def __init__(self, **props):
         self.props = props
 
+    def getString(self):
+        return self.props.get("text", "")
+
     def getPropertySetInfo(self):
         return Info(self.props)
 
@@ -155,6 +158,43 @@ def test_table_get_reads_layout_and_vertical_back():
     assert [entry["cell"] for entry in got["cells"]] == [
         "A1", "B1", "A2", "B2"]
     assert all(entry["vertical"] == "center" for entry in got["cells"])
+
+
+def test_table_get_include_content_adds_cell_strings():
+    cells = {
+        "A1": Cell(VertOrient=2, text="Soal 1"),
+        "B1": Cell(VertOrient=2, text="A. satu"),
+        "A2": Cell(VertOrient=2, text="Soal 2"),
+        "B2": Cell(VertOrient=2, text="A. dua"),
+    }
+    table = Table(cells, cells, Width=12000)
+    tool = g.TableGet()
+    ok, error = tool.validate(table_name="Table1", include_content=True)
+    assert ok is True and error is None
+
+    plain = tool.execute(Ctx(table), table_name="Table1")
+    assert "data" not in plain
+
+    got = tool.execute(Ctx(table), table_name="Table1",
+                       include_content=True)
+    assert got["data"] == [
+        ["Soal 1", "A. satu"], ["Soal 2", "A. dua"]]
+    assert got["layout"]["width_mm"] == 120.0
+    assert got["vertical"] == "center"
+    assert "cells" not in got
+
+
+def test_table_get_content_of_irregular_table_keeps_cell_names():
+    cells = {
+        "A1": Cell(text="x"), "A2": Cell(text="y"), "B2": Cell(text="z"),
+    }
+    table = Table(cells, cells)
+    got = g.TableGet().execute(Ctx(table), table_name="Table1",
+                               include_content=True)
+    assert got["data"] == [["x"], ["y", "z"]]
+    assert got["irregular"] is True
+    assert got["cell_names"] == [["A1"], ["A2", "B2"]]
+    assert "not a rectangular grid" in got["note"]
 
 
 def test_table_get_reports_mixed_and_irregular_tables():

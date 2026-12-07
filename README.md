@@ -35,9 +35,9 @@ Everything is set in **Tools > Options > Nelson**. For example, the HTTP page se
 
 ## Features
 
-- **148 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (100 with a Writer document, 50 with Calc)
+- **161 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (113 with a Writer document, 50 with Calc)
 - **Self-configuring agents** — with the config API on, an agent reads and changes Nelson's settings itself (read limits, exchange format, the name on its changes), while the settings that protect you stay reserved to Options. See [Let the agent configure Nelson](#let-the-agent-configure-nelson)
-- **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, calc, gallery) or create your own filtered endpoints
+- **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, writer-fork, calc, gallery) or create your own filtered endpoints
 - **Writer, Calc, Draw, Impress** — tools adapt to the active document type
 - **Calc `=PROMPT()`** — call an LLM directly from a spreadsheet cell
 - **Built-in launchers** — launch Claude Code, Gemini CLI, or OpenCode directly from LibreOffice with one click. Nelson handles MCP config, prompt injection, and working directory setup automatically
@@ -160,10 +160,10 @@ the narrowing happens on its own. In order of how much they cut:
 
 | Lever | What it does | Where |
 |---|---|---|
-| **Document type** | The tool list follows the active document — about 100 tools for Writer, 50 for Calc, out of 148. Automatic, and clients are notified when it changes | nothing to configure |
+| **Document type** | The tool list follows the active document — about 113 tools for Writer, 50 for Calc, out of 161. Automatic, and clients are notified when it changes | nothing to configure |
 | **Unconfigured features hide themselves** | Gallery and AI-image tools disappear entirely until you configure a gallery or an image provider. Launchers and tunnels expose no tools at all | nothing to configure |
 | **Custom endpoints** | Expose exactly the tools you choose on their own URL, e.g. 8 tools on `/mcp/minimal`. The surest way to keep a small model on the rails | Options > Nelson MCP > MCP |
-| **Presets** | Ready-made endpoint tool lists: `minimal`, `writer-edit`, `writer-read`, `calc`, `gallery` | Options > Nelson MCP > MCP |
+| **Presets** | Ready-made endpoint tool lists: `minimal`, `writer-edit`, `writer-read`, `writer-fork`, `calc`, `gallery`. Static lists — new tools are not added automatically | Options > Nelson MCP > MCP |
 | **Feature switches** | Turn off the MCP server, the HTTP config API, or the debug API outright | Options, per module |
 | **Provider selection** | Pick which tunnel, launcher or AI provider is used | Options, per module |
 | **Startup scanning** | Stop the image and document folder indexes rescanning at startup | Options > gallery modules |

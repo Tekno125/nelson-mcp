@@ -31,9 +31,16 @@ PRESETS = {
     "writer-read": [
         "doc_list_open", "doc_info", "nav_outline", "text_get_range",
         "text_read", "nav_heading_content", "text_find", "text_search",
-        "doc_stats", "image_list", "table_list", "equation_list",
+        "doc_stats", "image_list", "table_list", "table_get", "equation_list",
         "comment_list",
         "nav_resolve", "nav_tree",
+    ],
+    # Fork tools added after the upstream presets were written. Kept separate
+    # so the smaller upstream presets stay cheap for small-context clients;
+    # presets are static and never pick up new tools automatically.
+    "writer-fork": [
+        "text_numbering", "text_paragraph", "text_numbering_convert",
+        "text_char_format", "table_border", "table_cells",
     ],
     "calc": [
         "doc_list_open", "doc_info", "doc_open", "doc_create",

@@ -2748,6 +2748,47 @@ def check_table_get_vertical(h):
     return "shape/layout read back; VertOrient 2 then 3 seen by UNO; bad value refused"
 
 
+def check_table_get_content(h):
+    """table_get(include_content) returns cell strings together with layout."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content=(
+        "<p>Body.</p><table><tr><td>A1</td><td>B1</td></tr>"
+        "<tr><td>A2</td><td>B2</td></tr></table>"))
+    listed = h.call("table_list")
+    if not listed.get("tables"):
+        raise Fail("no table was created: %s" % listed)
+    name = listed["tables"][0]["name"]
+
+    plain = h.call("table_get", table_name=name)
+    if "data" in plain:
+        raise Fail("table_get returned contents without include_content")
+
+    got = h.call("table_get", table_name=name, include_content=True)
+    if got.get("status") != "ok" or got.get("data") != [
+            ["A1", "B1"], ["A2", "B2"]]:
+        raise Fail("table_get did not read cell contents: %s" % got)
+    if not got.get("layout") or got.get("vertical_cells") != 4:
+        raise Fail("include_content dropped the layout: %s" % got)
+
+    # Read the live cells from outside Nelson, not from the tool's answer.
+    # Sorting both sides avoids depending on getCellNames() row order.
+    query = (
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "out=[t.getCellByName(n).getString() "
+        "for n in t.getCellNames()]\n"
+        "print(json.dumps(out))\n" % name)
+    live = h.uno_run(query)
+    if live is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    returned = [cell for row in got["data"] for cell in row]
+    if sorted(returned) != sorted(live):
+        raise Fail("UNO saw cell strings %s, table_get returned %s"
+                   % (live, got["data"]))
+    return "cell strings read by table_get match the live UNO document"
+
+
 def check_table_structure_position(h):
     """table_structure inserts above/below/before/after and by cell name."""
     h.reset()
@@ -3325,6 +3366,7 @@ CHECKS = [
     ("text in tables (#2637)", check_table_text),
     ("paragraph in table cell", check_paragraph_cell),
     ("table get/vertical", check_table_get_vertical),
+    ("table get/content", check_table_get_content),
     ("table structure position", check_table_structure_position),
     ("table cells merge/split (#2.9)", check_table_cells_merge_split),
     ("table size optimize (#2.7)", check_table_size),
