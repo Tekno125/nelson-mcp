@@ -162,6 +162,16 @@ def assemble_bundle(base_dir, modules):
         shutil.copy2(src, dst)
         count += 1
 
+    # Ship the Apache-2.0 license for fork-added code alongside the MPL license.
+    apache_src = os.path.join(base_dir, "LICENSE-APACHE-2.0")
+    if not os.path.isfile(apache_src):
+        raise FileNotFoundError(
+            "LICENSE-APACHE-2.0 not found at %s" % apache_src)
+    apache_dst = os.path.join(bundle_path, "registration", "license-apache.txt")
+    os.makedirs(os.path.dirname(apache_dst), exist_ok=True)
+    shutil.copy2(apache_src, apache_dst)
+    count += 1
+
     # Copy pysqlite3 (Windows) into plugin/lib/ inside the bundle
     pysqlite3_dir = os.path.join(base_dir, "build", "sqlite3_win", "pysqlite3")
     if os.path.isdir(pysqlite3_dir):
@@ -252,6 +262,16 @@ def zip_bundle(base_dir, output):
                     zf.write(filepath, arcname)
                     count += 1
 
+    with zipfile.ZipFile(output_path, "r") as zf:
+        names = set(zf.namelist())
+        missing = [n for n in ("registration/license.txt",
+                               "registration/license-apache.txt")
+                   if n not in names]
+        if missing:
+            print("ERROR: .oxt missing license entries: %s" % ", ".join(missing),
+                  file=sys.stderr)
+            return 1
+
     print("Created %s with %d files" % (output, count))
     return 0
 
@@ -271,6 +291,9 @@ def _is_up_to_date(project_root, output_path):
                 fp = os.path.join(dirpath, fn)
                 if os.path.getmtime(fp) > oxt_mtime:
                     return False
+    license_path = os.path.join(project_root, "LICENSE-APACHE-2.0")
+    if os.path.isfile(license_path) and os.path.getmtime(license_path) > oxt_mtime:
+        return False
     return True
 
 

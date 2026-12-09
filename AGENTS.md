@@ -9,7 +9,9 @@ This is a fork by Tekno125 of `quazardous/nelson-mcp` (noted at the top of
 `README.md`). Upstream code stays MPL 2.0 (`LICENSE`); fork-added files carry
 `Copyright 2026 Tekno125` / `SPDX-License-Identifier: Apache-2.0` and are
 licensed under Apache 2.0 (`LICENSE-APACHE-2.0`). Both are documented in
-the README License section — do not remove the MPL 2.0 terms.
+the README License section — do not remove the MPL 2.0 terms. The build
+copies both into the `.oxt` as `registration/license.txt` and
+`registration/license-apache.txt`; keep that pair in sync with the root files.
 
 `plugin/modules/writer/tools/numbering.py` adds `text_numbering` (apply/remove/get
 list numbering via UNO `NumberingStyleName`, `NumberingLevel`,
@@ -341,8 +343,9 @@ Key endpoints on `http://localhost:8766`:
 
 Custom MCP endpoint presets live in `plugin/modules/mcp/__init__.py` (`PRESETS`)
 and are **static lists**: adding a tool never adds it to a preset. The upstream
-`writer-edit`/`writer-read` lists predate the fork tools, so `writer-fork`
-covers six fork formatting tools and `table_get` was added to `writer-read`.
+`writer-edit`/`writer-read` lists predate the fork tools; `table_get` was added
+to `writer-read` and the fork formatting tools are available in the main tool
+catalog, not through a dedicated preset.
 A preset only curates `tools/list` — it is not a read-only/security boundary,
 so dual-mode tools with `action="get"` were deliberately kept out of
 `writer-read` (the same tool could also apply edits).

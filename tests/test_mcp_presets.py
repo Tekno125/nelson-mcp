@@ -15,13 +15,6 @@ def test_writer_read_includes_table_get():
     assert "table_get" in PRESETS["writer-read"]
 
 
-def test_writer_fork_lists_the_fork_formatting_tools():
-    assert PRESETS["writer-fork"] == [
-        "text_numbering", "text_paragraph", "text_numbering_convert",
-        "text_char_format", "table_border", "table_cells",
-    ]
-
-
 def test_writer_read_stays_read_only():
     """Dual-mode tools can also apply edits, so they stay out of 'read'."""
     for name in ("text_numbering", "text_numbering_position", "text_tab_stops",
