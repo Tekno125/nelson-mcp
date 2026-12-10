@@ -1,0 +1,107 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
+"""Cell counting and span arithmetic used by document-wide text_find offsets."""
+
+from plugin.modules.writer import ops
+
+
+class Enum:
+    def __init__(self, items):
+        self.items = list(items)
+        self.i = 0
+
+    def hasMoreElements(self):
+        return self.i < len(self.items)
+
+    def nextElement(self):
+        item = self.items[self.i]
+        self.i += 1
+        return item
+
+
+class Para:
+    def __init__(self, text):
+        self.text = text
+
+    def getString(self):
+        return self.text
+
+
+class Cell:
+    def __init__(self, name, paragraphs):
+        self.name = name
+        self.paragraphs = paragraphs
+
+    def getPropertyValue(self, name):
+        if name == "CellName":
+            return self.name
+        raise KeyError(name)
+
+    def createEnumeration(self):
+        return Enum([Para(p) for p in self.paragraphs])
+
+
+class Table:
+    def __init__(self, name, cells):
+        self.name = name
+        self.cells = cells
+
+    def supportsService(self, name):
+        return name == "com.sun.star.text.TextTable"
+
+    def getName(self):
+        return self.name
+
+    def getCellNames(self):
+        return [c.name for c in self.cells]
+
+    def getCellByName(self, name):
+        return next(c for c in self.cells if c.name == name)
+
+
+def test_cell_count_uses_two_characters_for_each_paragraph_break():
+    cell = Cell("A1", ["aa", "bb"])
+    assert ops._cell_count(cell) == (2 + 2) + (2 + 2)
+
+
+def test_cell_spans_are_contiguous_in_writer_cell_order():
+    table = Table("Table1", [
+        Cell("A1", ["aa"]), Cell("B1", ["bb"]),
+        Cell("A2", ["cc", "dd"]), Cell("B2", []),
+    ])
+    spans = ops._cell_spans(table, 10, 10 + 4 + 4 + 8 + 2 - 1)
+    assert [(s["name"], s["start"], s["end"]) for s in spans] == [
+        ("A1", 10, 13), ("B1", 14, 17),
+        ("A2", 18, 25), ("B2", 26, 27),
+    ]
+
+
+def test_cell_index_matches_by_name_when_proxies_differ():
+    first = Cell("A1", ["aa"])
+    other = Cell("B1", ["bb"])
+    spans = ops._cell_spans(Table("Table1", [first, other]), 0, 7)
+    assert ops._cell_index(spans, other) == 1
+    assert ops._cell_index(spans, Cell("B1", [])) == 1
+    assert ops._cell_index(spans, Cell("C1", [])) is None
+
+
+def test_same_table_compares_names():
+    left = Table("Table1", [])
+    right = Table("Table1", [])
+    assert ops._same_table(left, right)
+    assert not ops._same_table(left, Table("Table2", []))
+
+
+def test_nested_table_cell_is_mapped_to_the_outer_base():
+    inner = Table("Inner", [Cell("A1", ["nestedword"])])
+
+    class CellWithTable(Cell):
+        def createEnumeration(self):
+            return Enum([Para("x"), inner])
+
+    spans = ops._cell_spans(Table("Outer", [Cell("A1", ["outer"]),
+                                            CellWithTable("B1", [])]), 10)
+    nested = [group for group in spans[1]["nested"]]
+    assert nested[0][0]["name"] == "A1"
+    assert ops._cell_base(spans, inner, inner.getCellByName("A1")) == 20

@@ -334,8 +334,12 @@ class FindText(ToolBase):
     name = "text_find"
     aliases = ["find_text"]
     description = (
-        "Finds text in the document. Returns {start, end, text} per match. "
-        "Use with text_apply_range (search= or target=range)."
+        "Finds text in the document. Returns {start, end, text} per match, "
+        "with document-wide offsets even inside table cells. A cell match "
+        "also carries in_table, table, cell and its cell-relative "
+        "cell_start/cell_end. Use with text_apply_range (search= or "
+        "target=range), text_get_range(scope='range') or the char-format "
+        "tools using the same offsets."
     )
     parameters = {
         "type": "object",

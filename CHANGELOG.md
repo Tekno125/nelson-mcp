@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`text_find` matches inside table cells were not usable as ranges.**
+  Their offsets were measured from the cell's own text while the range
+  tools measured from the body, so `text_get_range`, `text_apply_range` and
+  the character-format tools landed somewhere else. Offsets are now
+  document-wide for every match, and cell matches also report `in_table`,
+  `table`, `cell` and the cell-relative `cell_start`/`cell_end`. Merged and
+  split cells, tracked deletions and tables nested inside cells work too.
+
 ### Documentation
 
 - `docs/known-issues.md`: what a DOCX round trip does to equation names

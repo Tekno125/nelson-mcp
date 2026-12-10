@@ -3324,6 +3324,153 @@ def check_formula_fill(h):
            "qualified range filled"
 
 
+def check_cell_range_offsets(h):
+    """A text_find match in a table cell is a document-wide range offset.
+
+    find_text_ranges used to measure from the cell's own XText, while the
+    range tools measure from the body: a match in a cell could not be read,
+    written or formatted. The body text is the oracle here, read over UNO
+    from outside Nelson rather than from a tool's own answer.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>Intro</p>"
+        "<table><tr><td>alpha</td><td>bravo</td></tr>"
+        "<tr><td>charlie</td><td>delta</td></tr></table>"
+        "<p>Outro</p>"))
+    problems = []
+
+    body = h.uno_run(
+        FIND_WRITER_DOC +
+        "s=d.getText().getString()\n"
+        "print(json.dumps({'charlie':s.find('charlie'),"
+        "'alpha':s.find('alpha'),'len':len(s)}))\n")
+    if body is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+
+    found_list = h.call("text_find", search="charlie")["ranges"]
+    if not found_list:
+        raise Fail("text_find found no match in a table cell")
+    hit = found_list[0]
+    if hit["start"] != body["charlie"] or hit["end"] != body["charlie"] + 7:
+        problems.append("cell offset %s-%s, body says %s"
+                        % (hit["start"], hit["end"], body["charlie"]))
+    if not hit.get("in_table") or not hit.get("table") or not hit.get("cell"):
+        problems.append("cell match not annotated: %s" % hit)
+    if hit.get("cell_start") is None or hit.get("cell_end") is None:
+        problems.append("cell-relative offsets missing: %s" % hit)
+
+    part = h.call("text_get_range", scope="range", format="html",
+                  start=hit["start"], end=hit["end"])["content"]
+    if "charlie" not in part or any(
+            word in part for word in ("alpha", "bravo", "delta", "Outro")):
+        problems.append("range read landed wrong: %r" % part[:300])
+
+    again = h.call("text_find", search="charlie",
+                   start=hit["start"])["ranges"]
+    if not again or again[0]["start"] != hit["start"]:
+        problems.append("text_find(start=%s) missed the cell match: %s"
+                        % (hit["start"], again))
+
+    h.call("text_apply_range", target="range",
+           start=hit["start"], end=hit["end"], content="omega")
+    cells = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps({n:t.getCellByName(n).getString()"
+        " for n in t.getCellNames()}))\n" % hit["table"])
+    if cells is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if cells.get(hit["cell"]) != "omega":
+        problems.append("range write missed the cell: %s" % cells)
+    if any(w not in " ".join(cells.values())
+           for w in ("alpha", "bravo", "delta")):
+        problems.append("range write touched another cell: %s" % cells)
+
+    h.call("text_char_format", start=hit["start"],
+           end=hit["start"] + 5, action="apply",
+           properties={"highlight": "#FFFF00"})
+    highlight = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "c=t.getCellByName(%r)\n"
+        "got=[]\n"
+        "e=c.getText().createEnumeration()\n"
+        "while e.hasMoreElements():\n"
+        " p=e.nextElement()\n"
+        " pe=p.createEnumeration()\n"
+        " while pe.hasMoreElements():\n"
+        "  q=pe.nextElement()\n"
+        "  if q.getString(): got.append([q.getString(),"
+        "int(q.getPropertyValue('CharHighlight'))])\n"
+        "print(json.dumps(got))\n" % (hit["table"], hit["cell"]))
+    if highlight is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if not any(text == "omega" and color == 0xFFFF00
+               for text, color in highlight):
+        problems.append("char format did not hit the cell text: %s"
+                        % highlight)
+    if problems:
+        raise Fail("; ".join(problems))
+    return "cell match offsets agree with the body; read, write and format land on it"
+
+
+def check_cell_range_offsets_edge_cases(h):
+    """Merged cells and tracked deletions in a cell keep body-wide offsets."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>Intro</p>"
+        "<table><tr><td>alpha</td><td>before</td></tr>"
+        "<tr><td>charlie</td><td>delta</td></tr></table>"
+        "<p>Outro</p>"))
+    problems = []
+
+    # After a merge, Writer may name cells differently. The mapping must
+    # still find the cell that owns the match rather than the table edge.
+    h.call("table_cells", table_name="Table1", action="merge",
+           range="A1:B1")
+    for word in ("alpha", "before", "charlie", "delta"):
+        hit = h.call("text_find", search=word)["ranges"][0]
+        expected = h.uno_run(
+            FIND_WRITER_DOC +
+            "print(json.dumps(d.getText().getString().find(%r)))\n" % word)
+        if expected is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        if hit["start"] != expected:
+            problems.append("merged cell %s offset %s, body says %s"
+                            % (word, hit["start"], expected))
+        if not hit.get("cell"):
+            problems.append("merged cell %s has no cell name: %s"
+                            % (word, hit))
+        part = h.call("text_get_range", scope="range", format="html",
+                      start=hit["start"], end=hit["end"])["content"]
+        if word not in part:
+            problems.append("merged cell %s range read %r" % (word, part))
+
+    h.call("change_set", enabled=True)
+    h.call("text_replace", search="delta", replace="omega",
+           case_sensitive=True, replace_all=False)
+    h.call("change_set", enabled=False)
+    found = h.call("text_find", search="delta")["ranges"]
+    if not found or not any(r.get("in_deletion") for r in found):
+        problems.append("deleted cell text not reported: %s" % found)
+    else:
+        expected = h.uno_run(
+            FIND_WRITER_DOC +
+            "print(json.dumps(d.getText().getString().find('delta')))\n")
+        if expected is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        hit = next(r for r in found if r.get("in_deletion"))
+        if hit["start"] != expected:
+            problems.append("deleted cell offset %s, body says %s"
+                            % (hit["start"], expected))
+    if problems:
+        raise Fail("; ".join(problems))
+    return "merged cells and tracked deletions keep document-wide offsets"
+
+
 def check_log_clean(h):
     errors = h.log_errors()
     if errors:
@@ -3349,6 +3496,8 @@ CHECKS = [
     ("reads agree (#48, #49)", check_reads_agree),
     ("ranges follow text_find", check_ranges_follow_text_find),
     ("range offsets plain", check_range_offsets_plain),
+    ("cell range offsets", check_cell_range_offsets),
+    ("cell range offsets edge cases", check_cell_range_offsets_edge_cases),
     ("open is active (#34)", check_open_is_active),
     ("open twice (#40)", check_open_twice),
     ("open answers questions", check_open_answers_questions),
@@ -3451,13 +3600,14 @@ def main():
         for name, fn in checks:
             try:
                 detail = fn(h)
-                print("  PASS  %-26s %s" % (name, detail or ""))
+                print("  PASS  %-26s %s" % (name, detail or ""), flush=True)
             except Fail as e:
                 failures.append((name, str(e)))
-                print("  FAIL  %-26s %s" % (name, e))
+                print("  FAIL  %-26s %s" % (name, e), flush=True)
             except Exception as e:                       # unexpected
                 failures.append((name, "%s: %s" % (type(e).__name__, e)))
-                print("  ERROR %-26s %s: %s" % (name, type(e).__name__, e))
+                print("  ERROR %-26s %s: %s" % (name, type(e).__name__, e),
+                      flush=True)
     except Fail as e:
         print("\nsetup failed: %s" % e)
         h.stop()

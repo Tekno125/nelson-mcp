@@ -43,7 +43,7 @@ it. A comparison made before the reopen does not see these changes.
 
 ## Range offsets (Writer)
 
-**Status**: Fixed for body text (Unreleased). Open for matches in tables.
+**Status**: Fixed for body text and matches in table cells (Unreleased).
 
 Offsets from `text_find` are the length of the body text before a point,
 as a text cursor's `getString()` counts it: table cells and tracked deletions
@@ -55,12 +55,14 @@ the break the same way the cursor does. `text_get_range(scope="range")` and
 `text_apply_range(target="range")` find the position by measuring
 (`ops.position_at`), and a range that starts or ends inside a table takes
 the whole table. `text_find(start=...)` also places its start by measuring;
-using `goRight()` there skipped the match at that very offset. Smoke checks
-`range offsets plain` and `ranges follow text_find` cover both cases.
-
-**Still open**: a `text_find` match inside a table cell reports an offset
-counted from the start of that cell, not of the body, so it cannot be used
-as a range. Use `table_write_cell` for cells.
+using `goRight()` there skipped the match at that very offset. A `text_find`
+match inside a table cell used to be measured from the cell's own text;
+it is now measured from the body like any other match and additionally
+reports `in_table`, `table`, `cell` and the cell-relative `cell_start`/
+`cell_end`. `text_get_range`, `text_apply_range` and the character-format
+tools take those same offsets and resolve to the exact cell. Smoke checks
+`range offsets plain`, `ranges follow text_find` and `cell range offsets`
+cover all three cases.
 
 ## AI Horde improvements
 

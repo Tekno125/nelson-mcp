@@ -90,6 +90,11 @@ def get_text_cursor_at_range(model, start, end):
     which is the "range coordinate mismatch" of docs/known-issues.md.
     The positions are found by measuring instead; see position_at.
 
+    Both ends may land inside a table cell; a cursor cannot cross XText
+    objects, so such a range stays in the cell that contains it. A range
+    whose ends are in different texts falls back to the old behaviour of
+    keeping the whole table.
+
     Returns ``None`` on error or invalid range.
     """
     try:
@@ -102,7 +107,11 @@ def get_text_cursor_at_range(model, start, end):
         layout = body_offsets(text)
         first = position_at(text, layout, start)
         last = position_at(text, layout, end, at_end=True)
-        cursor = text.createTextCursorByRange(first)
+        if first.getText() != last.getText():
+            first = position_at(text, layout, start, allow_cells=False)
+            last = position_at(text, layout, end, at_end=True,
+                               allow_cells=False)
+        cursor = first.getText().createTextCursorByRange(first)
         cursor.gotoRange(last, True)
         return cursor
     except Exception:
@@ -111,11 +120,15 @@ def get_text_cursor_at_range(model, start, end):
 
 
 def body_offsets(text):
-    """[(element, is_table, start, end)] for the body, in text_find offsets.
+    """[(element, is_table, start, end, extra)] for the body.
 
     A paragraph spans its getString() and is followed by the two characters
     that a text cursor's getString() reports for a paragraph break. A
-    table's span is measured: the offset of the paragraph after it.
+    table's span is measured: the offset of the paragraph after it, minus
+    one so the table's inclusive end does not overlap that paragraph. The
+    extra field is the local start for a paragraph, or the cell spans for a
+    table. Cell spans make offsets inside a table addressable instead of
+    snapping to the table's edge.
     """
     layout = []
     enum = text.createEnumeration()
@@ -123,37 +136,194 @@ def body_offsets(text):
     after_table = False
     while enum.hasMoreElements():
         el = enum.nextElement()
-        if el.supportsService("com.sun.star.text.TextTable"):
-            layout.append([el, True, offset, None])
+        if _is_table(el):
+            layout.append([el, True, offset, None, None])
             after_table = True
             continue
         if after_table:
             offset = _measure(text, el.getStart())
-            layout[-1][3] = max(layout[-1][2], offset - 1)
+            entry = layout[-1]
+            entry[3] = max(entry[2], offset - 1)
+            entry[4] = _cell_spans(entry[0], entry[2], entry[3])
             after_table = False
         end = offset + len(el.getString())
-        layout.append([el, False, offset, end])
+        layout.append([el, False, offset, end, offset])
         # A cursor's getString() reports a paragraph break as two characters
         # (\r\n), which is also how text_find and document_length count it.
         offset = end + 2
     if after_table:
-        layout[-1][3] = layout[-1][2]
+        entry = layout[-1]
+        entry[3] = entry[2]
+        entry[4] = _cell_spans(entry[0], entry[2], entry[2])
     return layout
 
 
-def position_at(text, layout, offset, at_end=False):
+def _is_table(element):
+    try:
+        return element.supportsService("com.sun.star.text.TextTable")
+    except Exception:
+        return False
+
+
+def _element_count(element):
+    """Characters a body cursor counts for one body element."""
+    if _is_table(element):
+        try:
+            return sum(_cell_count(element.getCellByName(name))
+                       for name in element.getCellNames())
+        except Exception:
+            return 0
+    try:
+        return len(element.getString()) + 2
+    except Exception:
+        return 0
+
+
+def _cell_count(cell):
+    """Characters a body cursor counts while reading a whole cell."""
+    try:
+        enum = cell.createEnumeration()
+    except Exception:
+        return 0
+    total = 0
+    while enum.hasMoreElements():
+        total += _element_count(enum.nextElement())
+    return total
+
+
+def _cell_spans(table, start, end=None):
+    """[{'name', 'cell', 'table', 'start', 'end', 'nested'}] in cell order.
+
+    *nested* holds the span lists of any tables inside each cell, so a match
+    in a nested table can be mapped back to a document-wide offset too.
+    """
+    spans = []
+    offset = start
+    try:
+        names = list(table.getCellNames())
+    except Exception:
+        names = []
+    for name in names:
+        try:
+            cell = table.getCellByName(name)
+        except Exception:
+            continue
+        nested, count = _cell_layout(cell, offset)
+        spans.append({"name": name, "cell": cell, "table": table,
+                      "start": offset, "end": offset + count - 1,
+                      "nested": nested})
+        offset += count
+    if spans and end is not None:
+        spans[-1]["end"] = max(spans[-1]["start"], end)
+    return spans
+
+
+def _cell_layout(cell, start):
+    """([nested span lists], character count) for one cell."""
+    nested = []
+    offset = start
+    try:
+        enum = cell.createEnumeration()
+    except Exception:
+        return nested, 0
+    while enum.hasMoreElements():
+        element = enum.nextElement()
+        if _is_table(element):
+            sub = _cell_spans(element, offset)
+            nested.append(sub)
+            offset += sum(s["end"] - s["start"] + 1 for s in sub)
+        else:
+            offset += _element_count(element)
+    return nested, offset - start
+
+
+def table_cell_of(point):
+    """(table, cell) when a UNO range lives in a table cell, else (None, None)."""
+    try:
+        table = point.getPropertyValue("TextTable")
+        cell = point.getPropertyValue("Cell")
+        if table is not None and cell is not None:
+            return table, cell
+    except Exception:
+        pass
+    return None, None
+
+
+def _same_table(a, b):
+    try:
+        return a.getName() == b.getName()
+    except Exception:
+        return a == b
+
+
+def _cell_index(spans, cell):
+    name = None
+    try:
+        name = cell.getPropertyValue("CellName")
+    except Exception:
+        pass
+    for i, span in enumerate(spans):
+        if span["cell"] == cell or (name and span["name"] == name):
+            return i
+    return None
+
+
+def body_offset(text, point, layout=None):
+    """Body character offset of a UNO range, including ranges in table cells.
+
+    A body cursor cannot ``gotoRange()`` a point inside a cell (UNO raises
+    RuntimeException), so the offset is measured arithmetically: the table's
+    start, the count of every cell before the target cell, then the local
+    offset measured in the cell's own XText.
+    """
+    owner = point.getText()
+    if owner is None or owner == text:
+        return _measure(text, point.getStart())
+    table, cell = table_cell_of(point)
+    if table is None or cell is None:
+        return _measure(text, point.getStart())
+    if layout is None:
+        layout = body_offsets(text)
+    for entry in layout:
+        if not entry[1]:
+            continue
+        base = _cell_base(entry[4] or [], table, cell)
+        if base is not None:
+            return base + _measure(owner, point.getStart())
+    return _measure(text, point.getStart())
+
+
+def _cell_base(spans, table, cell):
+    """Document offset of *cell*, searching nested tables as needed."""
+    for span in spans:
+        if _same_table(span["table"], table):
+            index = _cell_index(spans, cell)
+            if index is not None:
+                return spans[index]["start"]
+        for sub in span.get("nested") or []:
+            base = _cell_base(sub, table, cell)
+            if base is not None:
+                return base
+    return None
+
+
+def position_at(text, layout, offset, at_end=False, allow_cells=True):
     """A text range at *offset* (see body_offsets).
 
-    An offset inside a table snaps outside it, so the table is kept whole:
-    a start to the end of the paragraph before it, an end to the start of
-    the paragraph after it. With *at_end*, objects sitting right at the
-    offset are taken in (the end of a range includes them).
+    With *allow_cells*, an offset inside a table resolves to the exact cell
+    and character, the inverse of body_offset(). Otherwise it snaps outside
+    the table, keeping the table whole. With *at_end*, objects sitting right
+    at the offset are taken in (the end of a range includes them).
     """
     paras = [e for e in layout if not e[1]]
     if not paras:
         return text.getStart()
-    for i, (el, is_table, s, e) in enumerate(layout):
+    for i, (el, is_table, s, e, extra) in enumerate(layout):
         if is_table and s <= offset <= (e or s):
+            if allow_cells:
+                for span in extra or []:
+                    if span["start"] <= offset <= span["end"]:
+                        return _cell_point(span, offset, at_end)
             if at_end:
                 nxt = next((x for x in layout[i + 1:] if not x[1]), None)
                 return nxt[0].getStart() if nxt else text.getEnd()
@@ -162,6 +332,38 @@ def position_at(text, layout, offset, at_end=False):
         if not is_table and s <= offset <= e:
             return _inside(text, el, offset - s, at_end)
     return text.getEnd()
+
+
+def _cell_point(span, offset, at_end):
+    """The point *offset* characters into a table cell span."""
+    return _point_in_cell(span["cell"], offset - span["start"], at_end)
+
+
+def _point_in_cell(cell, local, at_end):
+    """The point *local* characters into a cell, descending into nested tables."""
+    cell_text = cell.getText()
+    enum = cell_text.createEnumeration()
+    pos = 0
+    while enum.hasMoreElements():
+        element = enum.nextElement()
+        if _is_table(element):
+            spans = _cell_spans(element, pos)
+            count = sum(s["end"] - s["start"] + 1 for s in spans)
+            if pos <= local < pos + count:
+                target = next(s for s in spans
+                              if s["start"] <= local <= s["end"])
+                return _point_in_cell(target["cell"],
+                                      local - target["start"], at_end)
+            pos += count
+            continue
+        try:
+            length = len(element.getString())
+        except Exception:
+            length = 0
+        if local <= pos + length:
+            return _inside(cell_text, element, local - pos, at_end)
+        pos += length + 2
+    return cell_text.getEnd()
 
 
 def _inside(text, para, k, at_end):

@@ -84,6 +84,19 @@ on irregular tables; response carries `geometry_before`/`geometry_after`.
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it
 never merges, rebases or pushes, and old issues stay open.
+`text_find` offsets are document-wide, including matches inside table cells;
+such a match also carries `in_table`/`table`/`cell` plus cell-relative
+`cell_start`/`cell_end`, and `text_get_range`, `text_apply_range` and the
+char-format tools resolve the same offsets into the exact cell. The mapping
+lives in `plugin/modules/writer/ops.py` (`body_offset`, `body_offsets`,
+`position_at`): a body cursor cannot `gotoRange()` into a cell, so the offset
+is measured arithmetically from the table start, the cell counts in Writer's
+cell order and the local offset. Cell counts use `len(paragraph) + 2` per
+paragraph (the `\r\n` a cursor's `getString()` reports); tables nested in a
+cell are described recursively in each cell span. Smoke checks `cell range
+offsets` and `cell range offsets edge cases` verify this against the live
+body text over UNO.
+
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,

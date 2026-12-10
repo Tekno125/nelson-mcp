@@ -315,12 +315,34 @@ def _export_copy(model, ctx, fmt, start=None, end=None):
             kept = get_text_cursor_at_range(copy, start, end)
             if kept is None:
                 return None
-            tail = text.createTextCursorByRange(kept.getEnd())
-            tail.gotoEnd(True)
-            tail.setString("")
-            head = text.createTextCursorByRange(kept.getStart())
-            head.gotoStart(True)
-            head.setString("")
+            owner = kept.getText()
+            if owner == text:
+                tail = text.createTextCursorByRange(kept.getEnd())
+                tail.gotoEnd(True)
+                tail.setString("")
+                head = text.createTextCursorByRange(kept.getStart())
+                head.gotoStart(True)
+                head.setString("")
+            else:
+                # A range inside a cell: the body cursors cannot cross
+                # XText objects. Clear everything else in the copy, then cut
+                # the prefix and suffix inside the target cell itself.
+                for table in copy.getTextTables():
+                    for name in table.getCellNames():
+                        cell = table.getCellByName(name)
+                        if cell.getText() != owner:
+                            cell.setString("")
+                enum = text.createEnumeration()
+                while enum.hasMoreElements():
+                    el = enum.nextElement()
+                    if not el.supportsService("com.sun.star.text.TextTable"):
+                        el.setString("")
+                tail = owner.createTextCursorByRange(kept.getEnd())
+                tail.gotoEnd(True)
+                tail.setString("")
+                head = owner.createTextCursorByRange(kept.getStart())
+                head.gotoStart(True)
+                head.setString("")
         markers = {}
         for i, obj in enumerate(equations.math_objects(copy).values()):
             token = "NelsonEquation%05dMarker" % i
@@ -493,6 +515,11 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
     counts a paragraph break differently from a cursor's getString(), so
     searching from a text_find offset used to skip the match at that very
     offset.
+
+    Offsets are document-wide, including for matches inside table cells.
+    A cell offset used to be measured from the cell's own XText, so it could
+    not be handed to text_get_range/text_apply_range. The layout is built
+    once per search and reused for every match.
     """
     try:
         sd = model.createSearchDescriptor()
@@ -500,11 +527,12 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         sd.SearchRegularExpression = False
         sd.SearchCaseSensitive = case_sensitive
 
+        from plugin.modules.writer import ops
         text = model.getText()
+        layout = ops.body_offsets(text)
         if start > 0:
-            from plugin.modules.writer.ops import body_offsets, position_at
-            point = position_at(text, body_offsets(text), start)
-            cursor = text.createTextCursorByRange(point)
+            point = ops.position_at(text, layout, start)
+            cursor = point.getText().createTextCursorByRange(point)
         else:
             cursor = text.createTextCursor()
             cursor.gotoStart(False)
@@ -517,13 +545,20 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         matches = []
         found = model.findNext(cursor, sd)
         while found:
-            measure = found.getText().createTextCursor()
-            measure.gotoStart(False)
-            measure.gotoRange(found.getStart(), True)
-            m_start = len(measure.getString())
+            m_start = ops.body_offset(text, found.getStart(), layout)
             matched_text = found.getString()
             m_end = m_start + len(matched_text)
             match = {"start": m_start, "end": m_end, "text": matched_text}
+            table, cell = ops.table_cell_of(found)
+            if table is not None and cell is not None:
+                local = ops._measure(found.getText(), found.getStart())
+                match.update({
+                    "in_table": True,
+                    "table": table.getName(),
+                    "cell": cell.getPropertyValue("CellName"),
+                    "cell_start": local,
+                    "cell_end": local + len(matched_text),
+                })
             if deleted and tracked_text.in_deletion(found, deleted):
                 match["in_deletion"] = True
             matches.append(match)
