@@ -2091,7 +2091,7 @@ def check_replace_all_snapshot(h):
     if not isinstance(actual_count, int) or actual_count <= 200:
         raise Fail("independent UNO read found %r Xs, expected more than 200"
                    % actual_count)
-    initial = h.call("text_find", search="X", limit=201)["ranges"]
+    initial = h.call("text_find", search="X", limit=actual_count)["ranges"]
     if len(initial) != actual_count:
         raise Fail("text_find returned %d of %d independent matches"
                    % (len(initial), actual_count))
@@ -2099,8 +2099,16 @@ def check_replace_all_snapshot(h):
                     content="Y", all_matches=True)
     if not result.get("truncated") or result.get("limit") != 200:
         raise Fail("replacement cap was not reported: %s" % result)
-    if len(h.call("text_find", search="X")["ranges"]) != 1:
-        raise Fail("replace-all cap did not leave exactly one match")
+    remaining = actual_count - 200
+    remaining_count = h.uno_run(
+        "e=desktop.getComponents().createEnumeration()\n"
+        "doc=e.nextElement()\n"
+        "print(json.dumps(doc.getText().getString().count('X')))\n")
+    if remaining_count != remaining:
+        raise Fail("replace-all cap left %r matches, expected %d"
+                   % (remaining_count, remaining))
+    if len(h.call("text_find", search="X")["ranges"]) != remaining:
+        raise Fail("text_find did not return every remaining source match")
     return "replace-all is bounded to the initial matches"
 
 
