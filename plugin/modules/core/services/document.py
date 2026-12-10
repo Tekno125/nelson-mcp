@@ -528,6 +528,10 @@ class DocumentService(ServiceBase):
         if cache.length is not None:
             return cache.length
         try:
+            if self.is_writer(model):
+                from plugin.modules.writer.ops import _doc_length
+                cache.length = _doc_length(model)
+                return cache.length
             text = model.getText()
             cursor = text.createTextCursor()
             cursor.gotoStart(False)

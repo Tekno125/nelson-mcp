@@ -154,8 +154,8 @@ def body_offsets(text):
         offset = end + width
     if after_table:
         entry = layout[-1]
-        entry[3] = entry[2]
-        entry[4] = _cell_spans(entry[0], entry[2], entry[2], width)
+        entry[4] = _cell_spans(entry[0], entry[2], width=width)
+        entry[3] = entry[4][-1]["end"] if entry[4] else entry[2]
     return layout
 
 
@@ -341,8 +341,7 @@ def position_at(text, layout, offset, at_end=False, allow_cells=True):
     the table, keeping the table whole. With *at_end*, objects sitting right
     at the offset are taken in (the end of a range includes them).
     """
-    paras = [e for e in layout if not e[1]]
-    if not paras:
+    if not layout:
         return text.getStart()
     for i, (el, is_table, s, e, extra) in enumerate(layout):
         if is_table and s <= offset <= (e or s):
@@ -423,12 +422,23 @@ def _measure(text, point):
 
 
 def _doc_length(model):
-    """Return total character length of the document body text."""
+    """Return the document-wide character length used by text_find offsets."""
     try:
         text = model.getText()
         cursor = text.createTextCursor()
         cursor.gotoStart(False)
         cursor.gotoEnd(True)
-        return len(cursor.getString())
+        cursor_length = len(cursor.getString())
     except Exception:
+        log.debug("_doc_length: cursor measurement failed", exc_info=True)
         return 0
+    try:
+        layout = body_offsets(text)
+        layout_length = max(
+            (entry[3] + 1 if entry[1] else entry[3] for entry in layout),
+            default=0,
+        )
+    except Exception:
+        log.debug("_doc_length: layout measurement failed", exc_info=True)
+        return cursor_length
+    return max(cursor_length, layout_length)

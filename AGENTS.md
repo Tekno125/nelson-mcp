@@ -102,10 +102,21 @@ LibreOffice builds and `\n` on others, so the old hardcoded 2 drifted on CI.
 Tables nested in a cell are described recursively in each cell span. Smoke
 checks `cell range offsets` and `cell range offsets edge cases` verify this
 against a UNO-measured cursor offset, not `getString().find()`.
+For table-only documents, `body_offsets()` includes the trailing table's cell
+spans and `DocumentService.get_document_length()` uses that document-wide
+length. `text_apply_range(target="range")` accepts optional `expect`; when
+provided, a mismatch returns `code="range_mismatch"` without editing. Search
+replace-all snapshots up to 200 original matches and applies them in reverse
+offset order, so inserted text is not searched again; when there are more than
+200, the response reports `truncated` and the limit. With Track Changes on,
+range replacement explicitly records deletion then insertion. Smoke checks:
+`replace-all snapshot`, `stale range expect`, `table-only range offsets`, and
+`tracked replace-all redlines`.
 
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
+`tests/test_writer_range_safety.py`,
 `tests/test_table_get_tools.py`, `tests/test_table_structure_tools.py`,
 `tests/test_table_cells_tools.py`, `tests/test_table_size_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),

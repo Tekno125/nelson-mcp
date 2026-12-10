@@ -28,6 +28,8 @@ FORMAT_CONFIG = {
     "html": {"filter": "HTML (StarWriter)", "extension": ".html"},
 }
 
+MAX_SEARCH_REPLACEMENTS = 200
+
 # System temp directory (cross-platform).
 TEMP_DIR = tempfile.gettempdir()
 
@@ -440,11 +442,12 @@ def replace_full_document(model, ctx, content, config_svc=None, fmt=None):
 
 
 def apply_content_at_range(model, ctx, content, start, end,
-                           config_svc=None, fmt=None):
+                           config_svc=None, fmt=None, cursor=None):
     """Replace character range ``[start, end)`` with rendered *content*."""
-    from plugin.modules.writer.ops import get_text_cursor_at_range
+    if cursor is None:
+        from plugin.modules.writer.ops import get_text_cursor_at_range
 
-    cursor = get_text_cursor_at_range(model, start, end)
+        cursor = get_text_cursor_at_range(model, start, end)
     if cursor is None:
         raise ValueError(
             "Invalid range or could not create cursor for (%d, %d)" % (start, end)
@@ -468,7 +471,7 @@ def apply_content_at_search(model, ctx, content, search,
                             config_svc=None, fmt=None):
     """Find *search* in the document and replace with rendered *content*.
 
-    Returns the number of replacements made.
+    Returns ``(replacement_count, truncated)``.
     """
     fmt = resolve_import_format(content, fmt)
     prepared = content
@@ -481,25 +484,24 @@ def apply_content_at_search(model, ctx, content, search,
         filter_name = FORMAT_CONFIG[fmt]["filter"]
         filter_props = (_create_property_value("FilterName", filter_name),)
 
-        sd = model.createSearchDescriptor()
-        sd.SearchString = search
-        sd.SearchRegularExpression = False
-        sd.SearchCaseSensitive = case_sensitive
-
+        limit = MAX_SEARCH_REPLACEMENTS + 1 if all_matches else 1
+        matches = find_text_ranges(
+            model, ctx, search, limit=limit, case_sensitive=case_sensitive)
+        truncated = all_matches and len(matches) > MAX_SEARCH_REPLACEMENTS
+        matches = matches[:MAX_SEARCH_REPLACEMENTS]
+        from plugin.modules.writer import ops
         count = 0
-        found = model.findFirst(sd)
-        while found:
-            text_obj = found.getText()
-            cursor = text_obj.createTextCursorByRange(found)
+        for match in reversed(matches):
+            cursor = ops.get_text_cursor_at_range(
+                model, match["start"], match["end"])
+            if cursor is None:
+                raise ValueError(
+                    "Could not create cursor for match range "
+                    "(%d, %d)" % (match["start"], match["end"]))
             cursor.setString("")
             cursor.insertDocumentFromURL(file_url, filter_props)
             count += 1
-            if not all_matches:
-                break
-            found = model.findNext(cursor.getEnd(), sd)
-            if count > 200:
-                break
-        return count
+        return count, truncated
 
 
 # ---------------------------------------------------------------------------
@@ -521,6 +523,8 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
     not be handed to text_get_range/text_apply_range. The layout is built
     once per search and reused for every match.
     """
+    if not search:
+        return []
     try:
         sd = model.createSearchDescriptor()
         sd.SearchString = search
@@ -530,6 +534,11 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         from plugin.modules.writer import ops
         text = model.getText()
         layout = ops.body_offsets(text)
+        if not any(not entry[1] for entry in layout):
+            from plugin.modules.writer import tracked_text
+            deleted = tracked_text.deletions(model)
+            return _find_table_only_ranges(
+                layout, search, start, limit, case_sensitive, deleted)
         if start > 0:
             point = ops.position_at(text, layout, start)
             cursor = point.getText().createTextCursorByRange(point)
@@ -571,6 +580,81 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         return []
 
 
+def _find_table_only_ranges(layout, search, start, limit, case_sensitive,
+                            deleted):
+    """Search cell paragraphs when a Writer document has no body paragraphs."""
+    from plugin.modules.writer import ops, tracked_text
+
+    if not search:
+        return []
+    flags = 0 if case_sensitive else re.IGNORECASE
+    pattern = re.compile(re.escape(search), flags)
+    matches = []
+
+    def scan_cell(span):
+        if limit and len(matches) >= limit:
+            return
+        cell = span["cell"]
+        cell_text = cell.getText()
+        local = 0
+        enum = cell_text.createEnumeration()
+        while enum.hasMoreElements():
+            element = enum.nextElement()
+            if ops._is_table(element):
+                nested_spans = ops._cell_spans(
+                    element, span["start"] + local, width=span["width"])
+                for nested in nested_spans:
+                    scan_cell(nested)
+                    if limit and len(matches) >= limit:
+                        return
+                local += sum(
+                    nested["end"] - nested["start"] + 1
+                    for nested in nested_spans)
+                continue
+
+            paragraph_text = element.getString()
+            for hit in pattern.finditer(paragraph_text):
+                match_start = span["start"] + local + hit.start()
+                if match_start < start:
+                    continue
+                first = ops._inside(
+                    cell_text, element, hit.start(), at_end=False)
+                last = ops._inside(
+                    cell_text, element, hit.end(), at_end=True)
+                cursor = cell_text.createTextCursorByRange(first)
+                cursor.gotoRange(last, True)
+                match = {
+                    "start": match_start,
+                    "end": match_start + len(hit.group()),
+                    "text": hit.group(),
+                }
+                table, target_cell = ops.table_cell_of(cursor)
+                if table is not None and target_cell is not None:
+                    cell_start = local + hit.start()
+                    match.update({
+                        "in_table": True,
+                        "table": table.getName(),
+                        "cell": target_cell.getPropertyValue("CellName"),
+                        "cell_start": cell_start,
+                        "cell_end": cell_start + len(hit.group()),
+                    })
+                if deleted and tracked_text.in_deletion(cursor, deleted):
+                    match["in_deletion"] = True
+                matches.append(match)
+                if limit and len(matches) >= limit:
+                    return
+            local += len(paragraph_text) + span["width"]
+
+    for element, is_table, _begin, _end, spans in layout:
+        if not is_table:
+            continue
+        for span in spans or []:
+            scan_cell(span)
+            if limit and len(matches) >= limit:
+                return matches
+    return matches
+
+
 # ---------------------------------------------------------------------------
 # Markup detection & format-preserving replacement
 # ---------------------------------------------------------------------------
@@ -607,6 +691,8 @@ def replace_preserving_format(model, target_range, new_text, ctx=None):
     old_len = len(old_text)
     new_len = len(new_text)
 
+    if old_text == new_text:
+        return
     if old_len == 0 and new_len == 0:
         return
     if old_len == 0:
@@ -618,7 +704,9 @@ def replace_preserving_format(model, target_range, new_text, ctx=None):
     probe.goRight(old_len, True)
     if _recording(model) or probe.getString() != old_text:
         cursor = text.createTextCursorByRange(target_range)
-        cursor.setString(new_text)
+        cursor.setString("")
+        if new_text:
+            text.insertString(cursor, new_text, False)
         return
 
     overlap = min(old_len, new_len)

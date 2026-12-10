@@ -75,6 +75,65 @@ def test_body_offsets_uses_the_measured_width():
     assert [(entry[2], entry[3]) for entry in layout] == [(0, 2), (3, 5)]
 
 
+def test_body_offsets_includes_a_trailing_table_without_a_following_paragraph():
+    cell = Cell("A1", ["charlie"])
+    table = Table("Table1", [cell])
+
+    class Body:
+        def createEnumeration(self):
+            return Enum([table])
+
+    layout = ops.body_offsets(Body())
+    assert layout[0][2:4] == [0, 8]
+    assert [(span["start"], span["end"]) for span in layout[0][4]] == [(0, 8)]
+
+
+def test_document_length_includes_a_table_only_body():
+    cell = Cell("A1", ["charlie"])
+    table = Table("Table1", [cell])
+
+    class Cursor:
+        def gotoStart(self, _expand):
+            pass
+
+        def gotoEnd(self, _expand):
+            pass
+
+        def getString(self):
+            return ""
+
+    class Body:
+        def createEnumeration(self):
+            return Enum([table])
+
+        def createTextCursor(self):
+            return Cursor()
+
+    class Model:
+        def getText(self):
+            return Body()
+
+    assert ops._doc_length(Model()) == len("charlie") + 2
+
+
+def test_position_at_resolves_a_table_only_offset_into_its_cell():
+    cell = Cell("A1", ["charlie"])
+    table = Table("Table1", [cell])
+
+    class Body:
+        def createEnumeration(self):
+            return Enum([table])
+
+        def getStart(self):
+            return "body-start"
+
+    body = Body()
+    layout = ops.body_offsets(body)
+    with patch.object(ops, "_cell_point", return_value="cell-point") as point:
+        assert ops.position_at(body, layout, 3) == "cell-point"
+    point.assert_called_once_with(layout[0][4][0], 3, False)
+
+
 def test_break_width_is_measured_not_hardcoded():
     class Body:
         def createEnumeration(self):

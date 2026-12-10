@@ -1,14 +1,16 @@
 # Analisis `text_find` / `text_apply_range`
 
-Tanggal analisis: 2026-12-10  
-Branch: `main`  
-Commit yang diperiksa: `b16dd9ef53ed3f37ababa098bf0b14f5f7795d1d`
+Tanggal analisis: 2026-12-10
+
+Branch: `main`
+
+Commit awal yang diperiksa: `b16dd9ef53ed3f37ababa098bf0b14f5f7795d1d`
+
+Status setelah perbaikan: lihat bagian akhir; source HEAD saat analisis `556d0c1`
 
 ## Ringkasan
 
-Bug koordinat utama tampaknya sudah ditangani untuk teks body dan teks dalam tabel. Implementasi sekarang memiliki pemetaan offset dua arah yang membedakan teks body, sel tabel, tabel bertingkat, equation, dan tracked deletion.
-
-Risiko utama yang belum cukup dipastikan adalah **penggantian berulang dengan `all_matches=true` saat `record_changes=true`**. Kode juga belum memiliki pemeriksaan `expect` sebelum penggantian range.
+Uji Writer mengonfirmasi bug replace-all yang memproses replacement berulang, edit ke teks yang salah dari offset basi, serta kegagalan range/search pada dokumen tabel-saja. Track Changes juga tidak merekam deletion pada jalur replace-all. Perbaikan dan hasil validasi terbaru tercatat di bagian akhir dokumen.
 
 ## Temuan kode saat ini
 
@@ -51,9 +53,9 @@ Offset pencarian mencakup teks yang masih tersimpan sebagai tracked deletion. Ma
 
 Implementasi: `find_text_ranges()` dan `tracked_text.in_deletion()`.
 
-### 5. Penggantian karakter saat tracking aktif sudah memiliki jalur aman
+### 5. Penggantian karakter saat tracking aktif
 
-`replace_preserving_format()` mendeteksi `RecordChanges` dan mengganti seluruh target dalam satu operasi UNO, bukan karakter-per-karakter. Ini dimaksudkan untuk mencegah deleted text berubah posisi atau menghasilkan teks seperti `Deltandses`.
+`replace_preserving_format()` mendeteksi `RecordChanges` dan mengganti seluruh target, bukan karakter-per-karakter. Setelah perbaikan, teks lama dihapus lalu teks baru disisipkan agar keduanya tercatat dalam redline.
 
 Implementasi: `plugin/modules/writer/format_support.py`, fungsi `replace_preserving_format()`.
 
@@ -71,9 +73,13 @@ Smoke test terbaru mencakup:
 - offset multi-paragraf dengan 
 - `text_find(start=...)`.
 
+Perbaikan tambahan menutup kasus dokumen yang hanya berisi tabel: panjang dokumen dan span cell terakhir kini dihitung dari cell, dan `text_find` memindai paragraf cell ketika tidak ada paragraf body.
+
 Test: `scripts/smoke_test.py`, fungsi `check_cell_range_offsets()`, `check_cell_range_offsets_edge_cases()`, `check_ranges_follow_text_find()`, dan `check_range_offsets_plain()`.
 
-## Apa yang perlu masih diperiksa
+## Checklist investigasi awal
+
+Bagian ini mencatat hipotesis dan rekomendasi sebelum reproduksi langsung di Writer. Status finalnya ada pada bagian akhir dokumen.
 
 ### A. Replace-all saat change tracking aktif
 
@@ -159,7 +165,7 @@ Validasi parameter seharusnya:
 - tidak menganggap penggantian berhasil berdasarkan count saja;
 - mengembalikan count dan hint yang akurat.
 
-## Gap implementasi yang disarankan
+## Gap implementasi yang ditemukan sebelum perbaikan
 
 ### 1. Safety check `expect`
 
@@ -266,7 +272,7 @@ def check_stale_range_rejection(h):
     # Pastikan range ditolak atau tidak menghantam fragment lain.
 ```
 
-## Kesimpulan
+## Kesimpulan awal (sebelum uji live)
 
 Yang paling perlu diverifikasi sekarang bukan lagi implementasi dasar `text_find` → `text_apply_range`, karena kode sudah memiliki pemetaan dan smoke test khusus untuk kasus tersebut. Pemeriksaan paling penting adalah:
 
@@ -274,3 +280,16 @@ Yang paling perlu diverifikasi sekarang bukan lagi implementasi dasar `text_find
 2. offset stale setelah banyak edit;
 3. range lintas tabel/cell;
 4. safety check untuk memastikan teks pada range memang sama dengan yang diharapkan.
+
+## Status sesudah uji live dan implementasi
+
+**Temuan dan perbaikan**
+
+- `all_matches=true` dengan replacement `X` → `XX` sebelumnya melaporkan 201 penggantian pada dua match. Replace-all sekarang mengambil snapshot maksimal 200 match awal dan mengedit dari offset terbesar ke terkecil; jika ada match lebih, response menandai `truncated=true`. Smoke test memverifikasi replacement teks dan markup, replacement identik, dan batas tersebut.
+- Pemakaian range lama setelah perubahan lebih panjang sebelumnya mengubah karakter yang salah. `text_apply_range(target="range")` sekarang menerima `expect` opsional dan menolak ketidakcocokan dengan `code="range_mismatch"` tanpa mutasi. Pemanggil lama tetap kompatibel bila `expect` tidak dikirim.
+- Dokumen yang hanya berisi tabel sebelumnya membuat pencarian gagal dan panjang dokumen terbaca nol. Span tabel terakhir, panjang dokumen Writer, dan pencarian cell-only sekarang ditangani; smoke test memverifikasi find, range read, dan write terhadap isi cell yang dibaca lewat UNO.
+- Replace-all dengan Record aktif sebelumnya hanya menampilkan insertion. Jalur replacement sekarang menghapus range lalu menyisipkan pengganti; smoke test memeriksa deletion dan insertion redlines serta match hasil.
+
+**Validasi:** `python -m pytest -q` lulus (534 tes). Smoke terisolasi lulus untuk empat kasus baru serta pemeriksaan range yang ada (paragraf, tabel, merge, equation, dan tracked deletion). Instance Writer pengguna tidak di-deploy atau diubah; fixture uji langsung dikosongkan kembali.
+
+Pemeriksaan tambahan yang belum menjadi acceptance test: replacement lintas beberapa XText/sel yang berbeda dalam satu replace-all, nested table pada dokumen yang hanya berisi tabel, serta semua kasus boundary dan object pada daftar di atas.

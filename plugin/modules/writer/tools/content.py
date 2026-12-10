@@ -140,6 +140,8 @@ class ApplyDocumentContent(ToolBase):
         "target='search' with search= and content=. "
         "For whole doc: target='full'. "
         "Use target='range' with start/end. "
+        "For stale-offset protection, target='range' also accepts expect= "
+        "to require the live range text to match before editing. "
         "Rewriting from Markdown loses what Markdown cannot carry: text "
         "colours, underline, footnotes and merged table cells. On a "
         "formatted document, read and write with format='html', or rewrite "
@@ -179,13 +181,22 @@ class ApplyDocumentContent(ToolBase):
                 "type": "integer",
                 "description": "End character offset. Required for target 'range'.",
             },
+            "expect": {
+                "type": "string",
+                "description": (
+                    "Optional expected text at target range. The edit is "
+                    "rejected if the live range differs."),
+            },
             "search": {
                 "type": "string",
                 "description": "Text to find. Required for target 'search'.",
             },
             "all_matches": {
                 "type": "boolean",
-                "description": "Replace all occurrences (true) or first only. Default false.",
+                "description": (
+                    "Replace all original occurrences (up to 200) or first "
+                    "only. If the limit is reached, the response has "
+                    "truncated=true. Default false."),
             },
             "case_sensitive": {
                 "type": "boolean",
@@ -230,13 +241,13 @@ class ApplyDocumentContent(ToolBase):
             case_sensitive = kwargs.get("case_sensitive", True)
             try:
                 if use_preserve:
-                    count = _preserving_search_replace(
+                    count, truncated = _preserving_search_replace(
                         ctx.doc, ctx.ctx, raw_content, search,
                         all_matches=all_matches,
                         case_sensitive=case_sensitive,
                     )
                 else:
-                    count = format_support.apply_content_at_search(
+                    count, truncated = format_support.apply_content_at_search(
                         ctx.doc, ctx.ctx, content, search,
                         all_matches=all_matches,
                         case_sensitive=case_sensitive,
@@ -250,7 +261,17 @@ class ApplyDocumentContent(ToolBase):
                         " No matches found. Try text_find first, then "
                         "use target='range'."
                     )
-                return {"status": "ok", "message": msg}
+                if truncated:
+                    msg += (
+                        " Stopped at the %d replacement limit; run again "
+                        "to process remaining original matches."
+                        % format_support.MAX_SEARCH_REPLACEMENTS
+                    )
+                result = {"status": "ok", "message": msg}
+                if truncated:
+                    result["truncated"] = True
+                    result["limit"] = format_support.MAX_SEARCH_REPLACEMENTS
+                return result
             except Exception as exc:
                 return {"status": "error", "message": str(exc)}
 
@@ -280,12 +301,34 @@ class ApplyDocumentContent(ToolBase):
             end_val = kwargs.get("end")
             if start_val is None or end_val is None:
                 return {"status": "error", "message": "target 'range' requires start and end."}
+            expect = kwargs.get("expect")
+            if expect is not None and not isinstance(expect, str):
+                return {
+                    "status": "error",
+                    "message": "expect must be a string.",
+                }
             try:
+                from plugin.modules.writer.ops import get_text_cursor_at_range
+                start = int(start_val)
+                end = int(end_val)
+                rng = get_text_cursor_at_range(ctx.doc, start, end)
+                if rng is None:
+                    return {
+                        "status": "error",
+                        "message": (
+                            "Invalid range or could not create cursor for "
+                            "(%d, %d)" % (start, end)),
+                    }
+                if expect is not None and rng.getString() != expect:
+                    return {
+                        "status": "error",
+                        "code": "range_mismatch",
+                        "message": (
+                            "Range text no longer matches expect; search "
+                            "again before editing."),
+                        "retryable": True,
+                    }
                 if use_preserve:
-                    from plugin.modules.writer.ops import get_text_cursor_at_range
-                    rng = get_text_cursor_at_range(
-                        ctx.doc, int(start_val), int(end_val)
-                    )
                     format_support.replace_preserving_format(
                         ctx.doc, rng, raw_content, ctx.ctx
                     )
@@ -296,9 +339,8 @@ class ApplyDocumentContent(ToolBase):
                     }
                 else:
                     format_support.apply_content_at_range(
-                        ctx.doc, ctx.ctx, content,
-                        int(start_val), int(end_val),
-                        config_svc=config_svc, fmt=import_fmt,
+                        ctx.doc, ctx.ctx, content, start, end,
+                        config_svc=config_svc, fmt=import_fmt, cursor=rng,
                     )
                     return {
                         "status": "ok",
@@ -1205,24 +1247,32 @@ def _resolve_style_name(doc, style_name):
 def _preserving_search_replace(model, uno_ctx, new_text, search_string,
                                all_matches=False, case_sensitive=True):
     """Find *search_string* and replace with *new_text* using format-preserving
-    character-by-character replacement. Returns the number of replacements.
+    replacement. Returns ``(replacement_count, truncated)``.
     """
-    sd = model.createSearchDescriptor()
-    sd.SearchString = search_string
-    sd.SearchRegularExpression = False
-    sd.SearchCaseSensitive = case_sensitive
+    if not search_string:
+        return 0, False
+    from plugin.modules.writer.ops import get_text_cursor_at_range
 
-    count = 0
-    found = model.findFirst(sd)
-    while found:
-        format_support.replace_preserving_format(model, found, new_text, uno_ctx)
-        count += 1
-        if not all_matches:
-            break
-        found = model.findFirst(sd)
-        if count > 200:
-            break
-    return count
+    limit = (format_support.MAX_SEARCH_REPLACEMENTS + 1
+             if all_matches else 1)
+    matches = format_support.find_text_ranges(
+        model, uno_ctx, search_string,
+        limit=limit, case_sensitive=case_sensitive)
+    truncated = (
+        all_matches
+        and len(matches) > format_support.MAX_SEARCH_REPLACEMENTS
+    )
+    matches = matches[:format_support.MAX_SEARCH_REPLACEMENTS]
+    for match in reversed(matches):
+        target_range = get_text_cursor_at_range(
+            model, match["start"], match["end"])
+        if target_range is None:
+            raise ValueError(
+                "Could not create cursor for match range "
+                "(%d, %d)" % (match["start"], match["end"]))
+        format_support.replace_preserving_format(
+            model, target_range, new_text, uno_ctx)
+    return len(matches), truncated
 
 
 def _refuse_if_equations(paragraph, para_index):

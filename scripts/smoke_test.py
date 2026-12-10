@@ -2050,6 +2050,142 @@ def check_range_offsets_plain(h):
     return "multi-paragraph offsets land, start= finds, write clean; control ok"
 
 
+def check_replace_all_snapshot(h):
+    """Replace-all processes only matches present before the edit."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content="X X")
+
+    result = h.call("text_apply_range", target="search", search="X",
+                    content="XX", all_matches=True)
+    if "Replaced 2 occurrence(s)." not in result.get("message", ""):
+        raise Fail("replace-all count included newly inserted matches: %s"
+                   % result)
+    found = h.call("text_find", search="X")["ranges"]
+    if len(found) != 4:
+        raise Fail("expected two original matches to become four Xs: %s"
+                   % found)
+
+    h.call("text_apply_range", target="full", content="X X")
+    result = h.call("text_apply_range", target="search", search="X",
+                    content="X", all_matches=True)
+    if "Replaced 2 occurrence(s)." not in result.get("message", ""):
+        raise Fail("identical replacement count was not stable: %s" % result)
+    if len(h.call("text_find", search="X")["ranges"]) != 2:
+        raise Fail("identical replacement changed the original text")
+
+    h.call("text_apply_range", target="full", content="X X")
+    result = h.call("text_apply_range", target="search", search="X",
+                    content="<strong>XX</strong>", format="html",
+                    all_matches=True)
+    if "Replaced 2 occurrence(s)." not in result.get("message", ""):
+        raise Fail("markup replace-all reprocessed inserted text: %s" % result)
+    if len(h.call("text_find", search="X")["ranges"]) != 4:
+        raise Fail("markup replacement did not affect both original matches")
+
+    h.call("text_apply_range", target="full", content=" ".join(["X"] * 202))
+    actual_count = h.uno_run(
+        "e=desktop.getComponents().createEnumeration()\n"
+        "doc=e.nextElement()\n"
+        "print(json.dumps(doc.getText().getString().count('X')))\n")
+    if not isinstance(actual_count, int) or actual_count <= 200:
+        raise Fail("independent UNO read found %r Xs, expected more than 200"
+                   % actual_count)
+    initial = h.call("text_find", search="X", limit=201)["ranges"]
+    if len(initial) != actual_count:
+        raise Fail("text_find returned %d of %d independent matches"
+                   % (len(initial), actual_count))
+    result = h.call("text_apply_range", target="search", search="X",
+                    content="Y", all_matches=True)
+    if not result.get("truncated") or result.get("limit") != 200:
+        raise Fail("replacement cap was not reported: %s" % result)
+    if len(h.call("text_find", search="X")["ranges"]) != 1:
+        raise Fail("replace-all cap did not leave exactly one match")
+    return "replace-all is bounded to the initial matches"
+
+
+def check_stale_range_expect(h):
+    """An expected-text mismatch refuses a stale-offset mutation."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content="alpha target omega")
+    hit = h.call("text_find", search="target")["ranges"][0]
+    h.call("text_apply_range", target="range", start=hit["start"],
+           end=hit["end"], content="altered")
+    before = h.call("text_get_range", scope="full")["content"]
+
+    result = h.call("text_apply_range", target="range", start=hit["start"],
+                    end=hit["end"], content="BAD", expect="target")
+    after = h.call("text_get_range", scope="full")["content"]
+    if result.get("code") != "range_mismatch":
+        raise Fail("stale range was not rejected: %s" % result)
+    if after != before or "altered" not in after:
+        raise Fail("stale range rejection changed the document: %r" % after)
+    return "stale range rejected without mutation"
+
+
+def check_table_only_range_offsets(h):
+    """Find, read and replace a match when the document contains only a table."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<table><tr><td>lonecell</td></tr></table>"))
+    tables = h.call("table_list")["tables"]
+    if len(tables) != 1:
+        raise Fail("expected one table-only fixture: %s" % tables)
+
+    found = h.call("text_find", search="lonecell")["ranges"]
+    if len(found) != 1 or not found[0].get("in_table"):
+        raise Fail("text_find missed table-only text: %s" % found)
+    hit = found[0]
+    part = h.call("text_get_range", scope="range", format="html",
+                  start=hit["start"], end=hit["end"])["content"]
+    if "lonecell" not in part:
+        raise Fail("table-only range read missed its cell: %r" % part[:300])
+
+    h.call("text_apply_range", target="range", start=hit["start"],
+           end=hit["end"], content="omega")
+    cells = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps({n:t.getCellByName(n).getString()"
+        " for n in t.getCellNames()}))\n" % tables[0]["name"])
+    if cells is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if cells.get("A1") != "omega":
+        raise Fail("table-only range write hit the wrong cell: %s" % cells)
+    return "table-only find/range read/write address the same cell"
+
+
+def check_tracked_replace_all_redlines(h):
+    """Replace-all retains both deleted source text and inserted replacements."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content="X X X X")
+    h.call("change_set", enabled=True)
+    try:
+        result = h.call("text_apply_range", target="search", search="X",
+                        content="Y-long", all_matches=True)
+    finally:
+        h.call("change_set", enabled=False)
+
+    if "Replaced 4 occurrence(s)." not in result.get("message", ""):
+        raise Fail("tracked replace-all count was wrong: %s" % result)
+    deleted = h.call("text_find", search="X")["ranges"]
+    inserted = h.call("text_find", search="Y-long")["ranges"]
+    if len(deleted) != 4 or any(not hit.get("in_deletion") for hit in deleted):
+        raise Fail("source text was not retained as tracked deletions: %s"
+                   % deleted)
+    if len(inserted) != 4 or any(hit.get("in_deletion") for hit in inserted):
+        raise Fail("replacement text is not present as insertions: %s"
+                   % inserted)
+    changes = h.call("change_list", limit=100)
+    by_type = changes.get("summary", {}).get("by_type", {})
+    if not by_type.get("Delete") or not by_type.get("Insert"):
+        raise Fail("expected Delete and Insert redlines: %s" % changes)
+    return "tracked replace-all records source deletions and new insertions"
+
+
 def check_listing_leaves_documents_alone(h):
     """Nelson reads a document without marking it modified or writing to it.
 
@@ -3524,6 +3660,10 @@ CHECKS = [
     ("reads agree (#48, #49)", check_reads_agree),
     ("ranges follow text_find", check_ranges_follow_text_find),
     ("range offsets plain", check_range_offsets_plain),
+    ("replace-all snapshot", check_replace_all_snapshot),
+    ("stale range expect", check_stale_range_expect),
+    ("table-only range offsets", check_table_only_range_offsets),
+    ("tracked replace-all redlines", check_tracked_replace_all_redlines),
     ("cell range offsets", check_cell_range_offsets),
     ("cell range offsets edge cases", check_cell_range_offsets_edge_cases),
     ("open is active (#34)", check_open_is_active),
