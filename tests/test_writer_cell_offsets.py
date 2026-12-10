@@ -3,6 +3,8 @@
 
 """Cell counting and span arithmetic used by document-wide text_find offsets."""
 
+from unittest.mock import patch
+
 from plugin.modules.writer import ops
 
 
@@ -23,6 +25,9 @@ class Enum:
 class Para:
     def __init__(self, text):
         self.text = text
+
+    def getStart(self):
+        return 0
 
     def getString(self):
         return self.text
@@ -60,9 +65,38 @@ class Table:
         return next(c for c in self.cells if c.name == name)
 
 
+def test_body_offsets_uses_the_measured_width():
+    class Body:
+        def createEnumeration(self):
+            return Enum([Para("aa"), Para("bb")])
+
+    with patch.object(ops, "_break_width", return_value=1):
+        layout = ops.body_offsets(Body())
+    assert [(entry[2], entry[3]) for entry in layout] == [(0, 2), (3, 5)]
+
+
+def test_break_width_is_measured_not_hardcoded():
+    class Body:
+        def createEnumeration(self):
+            return Enum([Para("aa"), Para("bb")])
+
+    # Cursor reaches the second paragraph after 5 characters; the first
+    # paragraph has 2, so this document counts breaks as 3 characters.
+    with patch.object(ops, "_measure", side_effect=[0, 5]):
+        assert ops._break_width(Body()) == 3
+
+
 def test_cell_count_uses_two_characters_for_each_paragraph_break():
     cell = Cell("A1", ["aa", "bb"])
     assert ops._cell_count(cell) == (2 + 2) + (2 + 2)
+
+
+def test_cell_count_honours_a_one_character_break_width():
+    cell = Cell("A1", ["aa", "bb"])
+    assert ops._cell_count(cell, 1) == (2 + 1) + (2 + 1)
+    spans = ops._cell_spans(Table("Table1", [cell]), 0, width=1)
+    assert spans[0]["end"] == 5
+    assert spans[0]["width"] == 1
 
 
 def test_cell_spans_are_contiguous_in_writer_cell_order():

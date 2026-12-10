@@ -3328,6 +3328,38 @@ def check_formula_fill(h):
            "qualified range filled"
 
 
+def _cell_offset_oracle(h, word):
+    """Expected offset in the coordinate system a text cursor reports.
+
+    XText.getString() and XTextCursor.getString() disagree on the width of
+    a paragraph break in some LibreOffice builds, so s.find(word) alone is
+    not a portable oracle. Measure the cursor's break width from the live
+    document and correct the string index by the number of breaks before it.
+    """
+    return h.uno_run(
+        FIND_WRITER_DOC +
+        "s=d.getText().getString()\n"
+        "e=d.getText().createEnumeration()\n"
+        "prev=None\n"
+        "width=2\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if not x.getPropertySetInfo().hasPropertyByName('ParaStyleName'):"
+        " raise ValueError()\n"
+        "  c=d.getText().createTextCursor(); c.gotoStart(False)"
+        "; c.gotoRange(x.getStart(), True)\n"
+        "  start=len(c.getString())\n"
+        "  if prev is not None:\n"
+        "   width=max(0,start-prev); break\n"
+        "  prev=start+len(x.getString())\n"
+        " except Exception:\n"
+        "  prev=None\n"
+        "b=2 if '\\r\\n' in s else 1\n"
+        "i=s.find(%r)\n"
+        "print(json.dumps(i+s[:i].count('\\n')*(width-b)))\n" % word)
+
+
 def check_cell_range_offsets(h):
     """A text_find match in a table cell is a document-wide range offset.
 
@@ -3345,21 +3377,17 @@ def check_cell_range_offsets(h):
         "<p>Outro</p>"))
     problems = []
 
-    body = h.uno_run(
-        FIND_WRITER_DOC +
-        "s=d.getText().getString()\n"
-        "print(json.dumps({'charlie':s.find('charlie'),"
-        "'alpha':s.find('alpha'),'len':len(s)}))\n")
-    if body is None:
+    expected = _cell_offset_oracle(h, "charlie")
+    if expected is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
 
     found_list = h.call("text_find", search="charlie")["ranges"]
     if not found_list:
         raise Fail("text_find found no match in a table cell")
     hit = found_list[0]
-    if hit["start"] != body["charlie"] or hit["end"] != body["charlie"] + 7:
-        problems.append("cell offset %s-%s, body says %s"
-                        % (hit["start"], hit["end"], body["charlie"]))
+    if hit["start"] != expected or hit["end"] != expected + 7:
+        problems.append("cell offset %s-%s, cursor says %s"
+                        % (hit["start"], hit["end"], expected))
     if not hit.get("in_table") or not hit.get("table") or not hit.get("cell"):
         problems.append("cell match not annotated: %s" % hit)
     if hit.get("cell_start") is None or hit.get("cell_end") is None:
@@ -3437,13 +3465,11 @@ def check_cell_range_offsets_edge_cases(h):
            range="A1:B1")
     for word in ("alpha", "before", "charlie", "delta"):
         hit = h.call("text_find", search=word)["ranges"][0]
-        expected = h.uno_run(
-            FIND_WRITER_DOC +
-            "print(json.dumps(d.getText().getString().find(%r)))\n" % word)
+        expected = _cell_offset_oracle(h, word)
         if expected is None:
             return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
         if hit["start"] != expected:
-            problems.append("merged cell %s offset %s, body says %s"
+            problems.append("merged cell %s offset %s, cursor says %s"
                             % (word, hit["start"], expected))
         if not hit.get("cell"):
             problems.append("merged cell %s has no cell name: %s"
@@ -3461,14 +3487,12 @@ def check_cell_range_offsets_edge_cases(h):
     if not found or not any(r.get("in_deletion") for r in found):
         problems.append("deleted cell text not reported: %s" % found)
     else:
-        expected = h.uno_run(
-            FIND_WRITER_DOC +
-            "print(json.dumps(d.getText().getString().find('delta')))\n")
+        expected = _cell_offset_oracle(h, "delta")
         if expected is None:
             return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
         hit = next(r for r in found if r.get("in_deletion"))
         if hit["start"] != expected:
-            problems.append("deleted cell offset %s, body says %s"
+            problems.append("deleted cell offset %s, cursor says %s"
                             % (hit["start"], expected))
     if problems:
         raise Fail("; ".join(problems))

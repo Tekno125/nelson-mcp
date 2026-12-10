@@ -122,14 +122,17 @@ def get_text_cursor_at_range(model, start, end):
 def body_offsets(text):
     """[(element, is_table, start, end, extra)] for the body.
 
-    A paragraph spans its getString() and is followed by the two characters
-    that a text cursor's getString() reports for a paragraph break. A
-    table's span is measured: the offset of the paragraph after it, minus
-    one so the table's inclusive end does not overlap that paragraph. The
-    extra field is the local start for a paragraph, or the cell spans for a
-    table. Cell spans make offsets inside a table addressable instead of
+    A paragraph spans its getString() and is followed by as many characters
+    as a text cursor reports for one paragraph break. That width is measured
+    from the document: LibreOffice counts a break as ``\r\n`` on some builds
+    and as ``\n`` on others, so a hardcoded 2 made every offset after a break
+    drift. A table's span is measured: the offset of the paragraph after it,
+    minus one so the table's inclusive end does not overlap that paragraph.
+    The extra field is the local start for a paragraph, or the cell spans for
+    a table. Cell spans make offsets inside a table addressable instead of
     snapping to the table's edge.
     """
+    width = _break_width(text)
     layout = []
     enum = text.createEnumeration()
     offset = 0
@@ -144,18 +147,41 @@ def body_offsets(text):
             offset = _measure(text, el.getStart())
             entry = layout[-1]
             entry[3] = max(entry[2], offset - 1)
-            entry[4] = _cell_spans(entry[0], entry[2], entry[3])
+            entry[4] = _cell_spans(entry[0], entry[2], entry[3], width)
             after_table = False
         end = offset + len(el.getString())
         layout.append([el, False, offset, end, offset])
-        # A cursor's getString() reports a paragraph break as two characters
-        # (\r\n), which is also how text_find and document_length count it.
-        offset = end + 2
+        offset = end + width
     if after_table:
         entry = layout[-1]
         entry[3] = entry[2]
-        entry[4] = _cell_spans(entry[0], entry[2], entry[2])
+        entry[4] = _cell_spans(entry[0], entry[2], entry[2], width)
     return layout
+
+
+def _break_width(text):
+    """Characters a text cursor reports for one paragraph break in *text*.
+
+    Measured, not assumed: `XText.getString()` and `XTextCursor.getString()`
+    do not agree on the width of a break in every LibreOffice build. The
+    width matters only where there is a break to count; a single-paragraph
+    document can keep the historical default.
+    """
+    try:
+        enum = text.createEnumeration()
+        previous_end = None
+        while enum.hasMoreElements():
+            el = enum.nextElement()
+            if _is_table(el):
+                previous_end = None
+                continue
+            start = _measure(text, el.getStart())
+            if previous_end is not None:
+                return max(0, start - previous_end)
+            previous_end = start + len(el.getString())
+    except Exception:
+        log.debug("_break_width: failed", exc_info=True)
+    return 2
 
 
 def _is_table(element):
@@ -165,21 +191,21 @@ def _is_table(element):
         return False
 
 
-def _element_count(element):
+def _element_count(element, width=2):
     """Characters a body cursor counts for one body element."""
     if _is_table(element):
         try:
-            return sum(_cell_count(element.getCellByName(name))
+            return sum(_cell_count(element.getCellByName(name), width)
                        for name in element.getCellNames())
         except Exception:
             return 0
     try:
-        return len(element.getString()) + 2
+        return len(element.getString()) + width
     except Exception:
         return 0
 
 
-def _cell_count(cell):
+def _cell_count(cell, width=2):
     """Characters a body cursor counts while reading a whole cell."""
     try:
         enum = cell.createEnumeration()
@@ -187,11 +213,11 @@ def _cell_count(cell):
         return 0
     total = 0
     while enum.hasMoreElements():
-        total += _element_count(enum.nextElement())
+        total += _element_count(enum.nextElement(), width)
     return total
 
 
-def _cell_spans(table, start, end=None):
+def _cell_spans(table, start, end=None, width=2):
     """[{'name', 'cell', 'table', 'start', 'end', 'nested'}] in cell order.
 
     *nested* holds the span lists of any tables inside each cell, so a match
@@ -208,17 +234,17 @@ def _cell_spans(table, start, end=None):
             cell = table.getCellByName(name)
         except Exception:
             continue
-        nested, count = _cell_layout(cell, offset)
+        nested, count = _cell_layout(cell, offset, width)
         spans.append({"name": name, "cell": cell, "table": table,
                       "start": offset, "end": offset + count - 1,
-                      "nested": nested})
+                      "width": width, "nested": nested})
         offset += count
     if spans and end is not None:
         spans[-1]["end"] = max(spans[-1]["start"], end)
     return spans
 
 
-def _cell_layout(cell, start):
+def _cell_layout(cell, start, width=2):
     """([nested span lists], character count) for one cell."""
     nested = []
     offset = start
@@ -229,11 +255,11 @@ def _cell_layout(cell, start):
     while enum.hasMoreElements():
         element = enum.nextElement()
         if _is_table(element):
-            sub = _cell_spans(element, offset)
+            sub = _cell_spans(element, offset, width=width)
             nested.append(sub)
             offset += sum(s["end"] - s["start"] + 1 for s in sub)
         else:
-            offset += _element_count(element)
+            offset += _element_count(element, width)
     return nested, offset - start
 
 
@@ -336,10 +362,11 @@ def position_at(text, layout, offset, at_end=False, allow_cells=True):
 
 def _cell_point(span, offset, at_end):
     """The point *offset* characters into a table cell span."""
-    return _point_in_cell(span["cell"], offset - span["start"], at_end)
+    return _point_in_cell(span["cell"], offset - span["start"], at_end,
+                          span["width"])
 
 
-def _point_in_cell(cell, local, at_end):
+def _point_in_cell(cell, local, at_end, width=2):
     """The point *local* characters into a cell, descending into nested tables."""
     cell_text = cell.getText()
     enum = cell_text.createEnumeration()
@@ -347,13 +374,13 @@ def _point_in_cell(cell, local, at_end):
     while enum.hasMoreElements():
         element = enum.nextElement()
         if _is_table(element):
-            spans = _cell_spans(element, pos)
+            spans = _cell_spans(element, pos, width=width)
             count = sum(s["end"] - s["start"] + 1 for s in spans)
             if pos <= local < pos + count:
                 target = next(s for s in spans
                               if s["start"] <= local <= s["end"])
                 return _point_in_cell(target["cell"],
-                                      local - target["start"], at_end)
+                                      local - target["start"], at_end, width)
             pos += count
             continue
         try:
@@ -362,7 +389,7 @@ def _point_in_cell(cell, local, at_end):
             length = 0
         if local <= pos + length:
             return _inside(cell_text, element, local - pos, at_end)
-        pos += length + 2
+        pos += length + width
     return cell_text.getEnd()
 
 

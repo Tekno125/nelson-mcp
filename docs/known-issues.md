@@ -47,15 +47,16 @@ it. A comparison made before the reopen does not see these changes.
 
 Offsets from `text_find` are the length of the body text before a point,
 as a text cursor's `getString()` counts it: table cells and tracked deletions
-count, a paragraph break counts **two** characters (`\r\n`), and objects
-anchored as characters count nothing. `ops.body_offsets()` used to add only
-one character per break, so every range after the first paragraph drifted
-one character per break, even in plain text with no equation. It now counts
-the break the same way the cursor does. `text_get_range(scope="range")` and
-`text_apply_range(target="range")` find the position by measuring
-(`ops.position_at`), and a range that starts or ends inside a table takes
-the whole table. `text_find(start=...)` also places its start by measuring;
-using `goRight()` there skipped the match at that very offset. A `text_find`
+count, a paragraph break counts as many characters as that cursor reports
+(`\r\n` on some LibreOffice builds, `\n` on others), and objects anchored as
+characters count nothing. `ops.body_offsets()` used to add a fixed number of
+characters per break, so every range after the first paragraph drifted, even
+in plain text with no equation. It now measures the break width from the
+document and counts the break the way the cursor does. `text_get_range` and
+`text_apply_range` find the position with the same mapping (`ops.position_at`),
+including inside a table cell; `text_find(start=...)` also places its start
+by measuring. Using `goRight()` there skipped the match at that very offset.
+A `text_find`
 match inside a table cell used to be measured from the cell's own text;
 it is now measured from the body like any other match and additionally
 reports `in_table`, `table`, `cell` and the cell-relative `cell_start`/

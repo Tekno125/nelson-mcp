@@ -96,11 +96,12 @@ char-format tools resolve the same offsets into the exact cell. The mapping
 lives in `plugin/modules/writer/ops.py` (`body_offset`, `body_offsets`,
 `position_at`): a body cursor cannot `gotoRange()` into a cell, so the offset
 is measured arithmetically from the table start, the cell counts in Writer's
-cell order and the local offset. Cell counts use `len(paragraph) + 2` per
-paragraph (the `\r\n` a cursor's `getString()` reports); tables nested in a
-cell are described recursively in each cell span. Smoke checks `cell range
-offsets` and `cell range offsets edge cases` verify this against the live
-body text over UNO.
+cell order and the local offset. Cell counts use the paragraph-break width
+measured from the document (`_break_width`): a cursor reports `\r\n` on some
+LibreOffice builds and `\n` on others, so the old hardcoded 2 drifted on CI.
+Tables nested in a cell are described recursively in each cell span. Smoke
+checks `cell range offsets` and `cell range offsets edge cases` verify this
+against a UNO-measured cursor offset, not `getString().find()`.
 
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
