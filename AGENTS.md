@@ -79,6 +79,11 @@ NOT enough — dispatch silently does nothing; select an `XTextTableCursor`
 covering the whole table (`createCursorByCellName('A1')` +
 `gotoCellByName(last, True)`) and restore the old selection afterwards. Works
 on irregular tables; response carries `geometry_before`/`geometry_after`.
+The headless integration check is `check_table_size` in
+`scripts/smoke_test.py`: it runs all six actions and verifies live geometry
+through a separate UNO connection. A manual headless test with 5–500-character
+cell contents confirmed row-height changes; this does not verify visual
+rendering, which requires a GUI.
 `table_set(equal_columns=true)` is unchanged.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
@@ -370,6 +375,11 @@ document activation or the main thread. It already shows a bug headless hides:
 a tool called right after `doc_create` can still see the Start Center as the
 current component (#34's family), so `doc-type filtering` and `deprecated
 aliases` fail there and pass headless.
+
+This does not mean headless cannot verify UNO mutations: `check_table_size` in
+`scripts/smoke_test.py` runs all six Optimize Size actions and checks the live
+table geometry over the UNO socket. The manual test also confirmed row sizing
+changes with variable-length cell content; visual layout still requires a GUI.
 
 `make smoke` is the one that can catch a real regression: it asserts the bugs
 that actually shipped (#11 mutation classification and aliases, #19 save-as,

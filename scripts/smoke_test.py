@@ -2962,7 +2962,11 @@ def check_table_cells_merge_split(h):
 
 
 def check_table_size(h):
-    """table_size runs all six Optimize Size commands; UNO sees the geometry."""
+    """Run all six Optimize Size commands in headless LO and verify via UNO.
+
+    The out-of-band UNO snapshot confirms live geometry changes, not just the
+    tool's response; this does not assert visual rendering.
+    """
     h.reset()
     h.call("doc_create", doc_type="writer")
     h.call("text_apply_range", target="full", content=(
