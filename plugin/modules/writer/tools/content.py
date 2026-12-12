@@ -257,10 +257,24 @@ class ApplyDocumentContent(ToolBase):
                 if use_preserve and count > 0:
                     msg += " (formatting preserved)"
                 if count == 0:
-                    msg += (
-                        " No matches found. Try text_find first, then "
-                        "use target='range'."
-                    )
+                    # A search may have found only text inside tracked
+                    # deletions: replace-all deliberately leaves it alone.
+                    # Say so instead of claiming nothing was found.
+                    raw = format_support.find_text_ranges(
+                        ctx.doc, ctx.ctx, search,
+                        limit=format_support.MAX_SEARCH_REPLACEMENTS + 1,
+                        case_sensitive=case_sensitive)
+                    deleted_count = sum(
+                        1 for r in raw if r.get("in_deletion"))
+                    if deleted_count:
+                        msg += (
+                            " %d match(es) are inside tracked deletions "
+                            "and were left unchanged." % deleted_count)
+                    else:
+                        msg += (
+                            " No matches found. Try text_find first, then "
+                            "use target='range'."
+                        )
                 if truncated:
                     msg += (
                         " Stopped at the %d replacement limit; run again "
@@ -620,20 +634,17 @@ class InsertAtParagraph(ToolBase):
             }
 
         target_para = para_ranges[para_index]
-        # A table occupies a slot in the paragraph enumeration but is not a
-        # text range, so asking it for a cursor position raises
-        # AttributeError. Say so instead of crashing.
-        if not hasattr(target_para, "getStart"):
-            return {
-                "status": "error",
-                "code": "not_a_paragraph",
-                "message": ("Paragraph %d is a table, not text — nothing can "
-                            "be inserted at it." % para_index),
-                "hint": ("Insert before or after the table by using an "
-                         "adjacent paragraph index, or write into the table "
-                         "with table_write_cell."),
-                "retryable": False,
-            }
+        refused = doc_svc.not_a_paragraph(target_para, para_index)
+        if refused:
+            # Keep this tool's more specific insertion hint.
+            refused["message"] = (
+                "Paragraph %d is a table, not text — nothing can be "
+                "inserted at it." % para_index)
+            refused["hint"] = (
+                "Insert before or after the table by using an adjacent "
+                "paragraph index, or write into the table with "
+                "table_write_cell.")
+            return refused
         from com.sun.star.text.ControlCharacter import PARAGRAPH_BREAK
 
         text = ctx.doc.getText()
@@ -724,6 +735,9 @@ class SetParagraphText(ToolBase):
             return {"status": "error",
                     "message": "Paragraph %d not found." % para_index}
 
+        refused = doc_svc.not_a_paragraph(target, para_index)
+        if refused:
+            return refused
         refused = _refuse_if_equations(target, para_index)
         if refused:
             return refused
@@ -798,6 +812,10 @@ class SetParagraphStyle(ToolBase):
         if target is None:
             return {"status": "error",
                     "message": "Paragraph %d not found." % para_index}
+
+        refused = doc_svc.not_a_paragraph(target, para_index)
+        if refused:
+            return refused
 
         resolved_style = _resolve_style_name(ctx.doc, style)
         old_style = target.getPropertyValue("ParaStyleName")
@@ -1161,6 +1179,10 @@ class InsertParagraphsBatch(ToolBase):
             return {"status": "error",
                     "message": "Paragraph %d not found." % para_index}
 
+        refused = doc_svc.not_a_paragraph(target, para_index)
+        if refused:
+            return refused
+
         doc_text = ctx.doc.getText()
         cursor = doc_text.createTextCursorByRange(target)
 
@@ -1257,7 +1279,7 @@ def _preserving_search_replace(model, uno_ctx, new_text, search_string,
              if all_matches else 1)
     matches = format_support.find_text_ranges(
         model, uno_ctx, search_string,
-        limit=limit, case_sensitive=case_sensitive)
+        limit=limit, case_sensitive=case_sensitive, skip_deleted=True)
     truncated = (
         all_matches
         and len(matches) > format_support.MAX_SEARCH_REPLACEMENTS

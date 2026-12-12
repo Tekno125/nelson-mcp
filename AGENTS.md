@@ -107,10 +107,15 @@ spans and `DocumentService.get_document_length()` uses that document-wide
 length. `text_apply_range(target="range")` accepts optional `expect`; when
 provided, a mismatch returns `code="range_mismatch"` without editing. Search
 replace-all snapshots up to 200 original matches and applies them in reverse
-offset order, so inserted text is not searched again; when there are more than
-200, the response reports `truncated` and the limit. With Track Changes on,
-range replacement explicitly records deletion then insertion. Smoke checks:
-`replace-all snapshot`, `stale range expect`, `table-only range offsets`, and
+offset order, so inserted text is not searched again; matches wholly inside a
+tracked deletion are left out (and do not consume the 200 slots). When there
+are more than 200 live matches, the response reports `truncated` and the limit.
+With Track Changes on, range replacement explicitly records deletion then
+insertion. `DocumentService.find_paragraph_element()` refuses negative
+indexes, and `DocumentService.not_a_paragraph()` returns `code="not_a_paragraph"`
+instead of a raw UNO error when a paragraph tool targets a table slot. Smoke
+checks: `replace-all snapshot`, `replace-all skips deletions`,
+`stale range expect`, `table-only range offsets`, and
 `tracked replace-all redlines`.
 
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,

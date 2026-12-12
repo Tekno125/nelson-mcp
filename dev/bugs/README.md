@@ -9,7 +9,7 @@ hanya untuk fitur yang belum dibuat.
 
 | File | Topik | Status | Test / catatan |
 |---|---|---|---|
-| [`fork-validation-gaps.md`](fork-validation-gaps.md) | Bug hasil review fork Nelson | Sebagian besar **fixed**; 2 masih terbuka | `tests/test_fork_bug_probes.py`, `tests/test_fork_suspected_bugs.py` |
+| [`fork-validation-gaps.md`](fork-validation-gaps.md) | Bug hasil review fork Nelson | Sebagian besar **fixed**; 2 lama masih terbuka, 3 baru 12 Des 2026 fixed di working tree (belum di-deploy) | `tests/test_fork_bug_probes.py`, `tests/test_fork_suspected_bugs.py`, `tests/test_paragraph_target_guards.py`, uji langsung di Writer |
 
 Masih terbuka di `fork-validation-gaps.md`:
 

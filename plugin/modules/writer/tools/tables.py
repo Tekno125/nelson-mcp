@@ -275,6 +275,9 @@ class CreateTable(ToolBase):
                     "status": "error",
                     "message": "Paragraph %d not found." % paragraph_index,
                 }
+            refused = doc_svc.not_a_paragraph(target, paragraph_index)
+            if refused:
+                return refused
 
             # Create and insert the table
             table = doc.createInstance("com.sun.star.text.TextTable")

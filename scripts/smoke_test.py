@@ -2194,6 +2194,113 @@ def check_tracked_replace_all_redlines(h):
     return "tracked replace-all records source deletions and new insertions"
 
 
+def check_replace_all_skips_tracked_deletions(h):
+    """Replace-all leaves source text that is already a tracked deletion.
+
+    A tracked deletion still holds its text in getString(), so a search
+    finds it. Replacing it resurrected the deleted word as a new insertion
+    ("A X B X C" -> "A Y B Y C"). Only the live match may be rewritten.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content="A X B X C")
+    problems = []
+
+    first = h.call("text_find", search="X")["ranges"][0]
+    h.call("change_set", enabled=True)
+    try:
+        h.call("text_apply_range", target="range", start=first["start"],
+               end=first["end"], content="")
+        found = h.call("text_find", search="X")["ranges"]
+        if len(found) != 2 or not found[0].get("in_deletion") \
+                or found[1].get("in_deletion"):
+            problems.append("fixture: deleted and live X not distinct: %s"
+                            % found)
+        result = h.call("text_apply_range", target="search", search="X",
+                        content="Y", all_matches=True)
+    finally:
+        h.call("change_set", enabled=False)
+
+    if "Replaced 1 occurrence(s)." not in result.get("message", ""):
+        problems.append("replace-all counted the deleted match: %s" % result)
+    inserted = h.call("text_find", search="Y")["ranges"]
+    if len(inserted) != 1 or inserted[0].get("in_deletion"):
+        problems.append("wrong Y insertion: %s" % inserted)
+    changes = h.call("change_list", limit=100).get("summary", {})
+    by_type = changes.get("by_type", {})
+    if by_type.get("Delete") != 2 or by_type.get("Insert") != 1:
+        problems.append("expected 2 Delete + 1 Insert redlines: %s"
+                        % changes)
+    h.call("change_accept_all")
+    text = [p["text"] for p in
+            h.call("text_read", start_index=0, count=4)["paragraphs"]]
+    if not text or text[0] != "A B Y C":
+        problems.append("accepted text was %r" % text)
+
+    # When every match is a tracked deletion, say so instead of claiming
+    # that nothing was found.
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content="X X")
+    h.call("change_set", enabled=True)
+    try:
+        h.call("text_apply_range", target="search", search="X",
+               content="", all_matches=True)
+        none = h.call("text_apply_range", target="search", search="X",
+                      content="Y", all_matches=True)
+    finally:
+        h.call("change_set", enabled=False)
+    if "tracked deletions" not in none.get("message", ""):
+        problems.append("all-deleted search gave a misleading message: %s"
+                        % none)
+
+    if problems:
+        raise Fail("; ".join(problems))
+    return ("replace-all edits only the live match, leaves tracked deletions,"
+            " and reports an all-deleted search honestly")
+
+
+def check_negative_paragraph_index(h):
+    """A negative paragraph index must not count from the end."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full",
+           content="<p>one</p><p>two</p>")
+    result = h.call("text_set", paragraph_index=-1, text="HACK")
+    if result.get("status") != "error":
+        raise Fail("text_set(-1) was accepted: %s" % result)
+    text = [p["text"] for p in
+            h.call("text_read", start_index=0, count=5)["paragraphs"]]
+    if text[:2] != ["one", "two"] or "HACK" in text:
+        raise Fail("a negative index changed the document: %r" % text)
+    return "negative paragraph indexes are refused without editing"
+
+
+def check_table_slot_is_not_a_paragraph(h):
+    """Paragraph tools reject a table body slot with a structured error."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>before</p><table><tr><td>cellA</td></tr></table><p>after</p>"))
+    problems = []
+    for tool, kwargs in (
+            ("text_set", {"text": "HACK"}),
+            ("text_set_style", {"style": "Heading 1"}),
+            ("text_insert", {"text": "HACK"}),
+    ):
+        result = h.call(tool, paragraph_index=1, **kwargs)
+        if result.get("code") != "not_a_paragraph" \
+                or result.get("status") != "error":
+            problems.append("%s on table slot: %s" % (tool, result))
+    text = [p["text"] for p in
+            h.call("text_read", start_index=0, count=6)["paragraphs"]]
+    if "HACK" in text:
+        problems.append("a table slot was edited: %r" % text)
+    if problems:
+        raise Fail("; ".join(problems))
+    return "table slots return not_a_paragraph instead of a UNO traceback"
+
+
 def check_listing_leaves_documents_alone(h):
     """Nelson reads a document without marking it modified or writing to it.
 
@@ -3672,6 +3779,9 @@ CHECKS = [
     ("stale range expect", check_stale_range_expect),
     ("table-only range offsets", check_table_only_range_offsets),
     ("tracked replace-all redlines", check_tracked_replace_all_redlines),
+    ("replace-all skips deletions", check_replace_all_skips_tracked_deletions),
+    ("negative paragraph index", check_negative_paragraph_index),
+    ("table slot is not a paragraph", check_table_slot_is_not_a_paragraph),
     ("cell range offsets", check_cell_range_offsets),
     ("cell range offsets edge cases", check_cell_range_offsets_edge_cases),
     ("open is active (#34)", check_open_is_active),

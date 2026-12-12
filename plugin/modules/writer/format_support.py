@@ -486,7 +486,8 @@ def apply_content_at_search(model, ctx, content, search,
 
         limit = MAX_SEARCH_REPLACEMENTS + 1 if all_matches else 1
         matches = find_text_ranges(
-            model, ctx, search, limit=limit, case_sensitive=case_sensitive)
+            model, ctx, search, limit=limit, case_sensitive=case_sensitive,
+            skip_deleted=True)
         truncated = all_matches and len(matches) > MAX_SEARCH_REPLACEMENTS
         matches = matches[:MAX_SEARCH_REPLACEMENTS]
         from plugin.modules.writer import ops
@@ -509,7 +510,7 @@ def apply_content_at_search(model, ctx, content, search,
 # ---------------------------------------------------------------------------
 
 def find_text_ranges(model, ctx, search, start=0, limit=None,
-                     case_sensitive=True):
+                     case_sensitive=True, skip_deleted=False):
     """Find occurrences of *search*, returning a list of
     ``{"start": int, "end": int, "text": str}`` dicts.
 
@@ -522,6 +523,11 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
     A cell offset used to be measured from the cell's own XText, so it could
     not be handed to text_get_range/text_apply_range. The layout is built
     once per search and reused for every match.
+
+    With *skip_deleted*, matches wholly inside a tracked deletion are left
+    out (used by replace-all): that text no longer reads as part of the
+    document. *limit* then counts only the matches returned, so a deleted
+    match never consumes one of the 200 replacement slots.
     """
     if not search:
         return []
@@ -538,7 +544,8 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
             from plugin.modules.writer import tracked_text
             deleted = tracked_text.deletions(model)
             return _find_table_only_ranges(
-                layout, search, start, limit, case_sensitive, deleted)
+                layout, search, start, limit, case_sensitive, deleted,
+                skip_deleted=skip_deleted)
         if start > 0:
             point = ops.position_at(text, layout, start)
             cursor = point.getText().createTextCursorByRange(point)
@@ -554,25 +561,29 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         matches = []
         found = model.findNext(cursor, sd)
         while found:
-            m_start = ops.body_offset(text, found.getStart(), layout)
-            matched_text = found.getString()
-            m_end = m_start + len(matched_text)
-            match = {"start": m_start, "end": m_end, "text": matched_text}
-            table, cell = ops.table_cell_of(found)
-            if table is not None and cell is not None:
-                local = ops._measure(found.getText(), found.getStart())
-                match.update({
-                    "in_table": True,
-                    "table": table.getName(),
-                    "cell": cell.getPropertyValue("CellName"),
-                    "cell_start": local,
-                    "cell_end": local + len(matched_text),
-                })
-            if deleted and tracked_text.in_deletion(found, deleted):
-                match["in_deletion"] = True
-            matches.append(match)
-            if limit and len(matches) >= limit:
-                break
+            in_deletion = bool(deleted and tracked_text.in_deletion(
+                found, deleted))
+            if not (skip_deleted and in_deletion):
+                m_start = ops.body_offset(text, found.getStart(), layout)
+                matched_text = found.getString()
+                m_end = m_start + len(matched_text)
+                match = {"start": m_start, "end": m_end,
+                         "text": matched_text}
+                table, cell = ops.table_cell_of(found)
+                if table is not None and cell is not None:
+                    local = ops._measure(found.getText(), found.getStart())
+                    match.update({
+                        "in_table": True,
+                        "table": table.getName(),
+                        "cell": cell.getPropertyValue("CellName"),
+                        "cell_start": local,
+                        "cell_end": local + len(matched_text),
+                    })
+                if in_deletion:
+                    match["in_deletion"] = True
+                matches.append(match)
+                if limit and len(matches) >= limit:
+                    break
             found = model.findNext(found, sd)
         return matches
     except Exception as exc:
@@ -581,7 +592,7 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
 
 
 def _find_table_only_ranges(layout, search, start, limit, case_sensitive,
-                            deleted):
+                            deleted, skip_deleted=False):
     """Search cell paragraphs when a Writer document has no body paragraphs."""
     from plugin.modules.writer import ops, tracked_text
 
@@ -638,7 +649,11 @@ def _find_table_only_ranges(layout, search, start, limit, case_sensitive,
                         "cell_start": cell_start,
                         "cell_end": cell_start + len(hit.group()),
                     })
-                if deleted and tracked_text.in_deletion(cursor, deleted):
+                in_deletion = bool(deleted and tracked_text.in_deletion(
+                    cursor, deleted))
+                if skip_deleted and in_deletion:
+                    continue
+                if in_deletion:
                     match["in_deletion"] = True
                 matches.append(match)
                 if limit and len(matches) >= limit:

@@ -664,7 +664,11 @@ class DocumentService(ServiceBase):
         """Find a paragraph element by index. Returns (element, max_index).
 
         Uses cached para_ranges when available to avoid O(n) scan.
+        A negative index would count from the end and silently hit the
+        last paragraph, so it is refused like any other invalid index.
         """
+        if para_index is None or para_index < 0:
+            return None, len(self.get_paragraph_ranges(model))
         cache = DocumentCache.get(model)
         if cache.para_ranges is not None:
             if para_index < len(cache.para_ranges):
@@ -675,6 +679,29 @@ class DocumentService(ServiceBase):
         if para_index < len(para_ranges):
             return para_ranges[para_index], len(para_ranges)
         return None, len(para_ranges)
+
+    @staticmethod
+    def not_a_paragraph(element, index):
+        """A structured error for a body slot that is a table, else None.
+
+        A table takes a slot in the body enumeration but is not a text
+        range. Paragraph tools used to call getString() on it and leak a
+        raw UNO traceback; every paragraph-target tool should return this
+        instead.
+        """
+        try:
+            if element.supportsService("com.sun.star.text.Paragraph"):
+                return None
+        except Exception:
+            pass
+        return {
+            "status": "error",
+            "code": "not_a_paragraph",
+            "message": "Element %d is a table, not a paragraph." % index,
+            "hint": ("Target an adjacent paragraph index, or use the "
+                     "table_* tools for the table."),
+            "retryable": False,
+        }
 
     def annotate_pages(self, nodes, model):
         """Recursively add 'page' field to heading tree nodes.

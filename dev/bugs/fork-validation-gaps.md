@@ -167,3 +167,84 @@ Atau untuk mengganti seluruh dokumen:
 ```
 text_apply_range(target: "full", content: "...")
 ```
+
+## Terkonfirmasi langsung di Writer (12 Des 2026)
+
+Diuji lewat tool MCP Nelson pada dokumen Writer kosong yang dipakai sebagai
+fixture; dokumen dikosongkan kembali setelah uji. Sebagian uji dijalankan
+dengan Record Changes aktif (setelah ada redline, MCP tidak boleh mematikan
+recording).
+
+### Terkonfirmasi bug (fixed di working tree 12 Des 2026, belum di-deploy)
+
+- **#8 Replace-all mengedit match di dalam tracked deletion.** Fixture
+  `A X B X C`; X pertama dihapus dengan Record on → satu redline Delete dan
+  `text_find("X")` menandai match pertama `in_deletion: true`.
+  `text_apply_range(target:"search", search:"X", content:"Y",
+  all_matches:true)` menjawab `Replaced 2 occurrence(s).`, membuat dua
+  `Insert Y`, dan setelah `change_accept_all` teks menjadi `A Y B Y C`.
+  Teks yang sudah dihapus "hidup kembali" sebagai Y. Harapan: hanya satu
+  match live diganti (total tiga redline). Penyebab:
+  `apply_content_at_search()` dan `_preserving_search_replace()` tidak
+  memfilter `in_deletion`; `search_ranges()` di upstream (`69c25dd`) sudah.
+- **`paragraph_index=-1` diam-diam menyasar paragraf terakhir.** Dokumen
+  `one` / `two`; `text_set(paragraph_index:-1, text:"HACK")` mengembalikan
+  `status: ok` (`paragraph_index:-1`) dan menimpa paragraf terakhir. Harapan:
+  error. Upstream menolak indeks negatif di `find_paragraph_element()`
+  (`90411a1`).
+- **Tool paragraph pada slot tabel menghasilkan error mentah, bukan
+  `not_a_paragraph`.** Dokumen `<p>before</p><table>…</table><p>after</p>`,
+  indeks 1 adalah tabel. `text_set(paragraph_index:1)` →
+  `code:"execution_error", message:"getString"`;
+  `text_set_style(paragraph_index:1)` → `execution_error` dengan traceback
+  Python (`'traceback' object has no attribute 'getTypes'`). Tidak ada
+  mutasi, tetapi kontrak error rusak. `text_insert` pada indeks yang sama
+  sudah benar (`code:"not_a_paragraph"`). Upstream memakai
+  `DocumentService.not_a_paragraph()` di kelima tool.
+
+Uji ulang 12 Des 2026 (Record dimatikan pengguna, lalu dinyalakan lagi hanya
+untuk #8, dan dimatikan lagi lewat menu Edit ▸ Track Changes ▸ Record):
+ketiga bug di atas **terkonfirmasi ulang**. Catatan untuk #8: teks dasar harus
+sudah di-*accept* sebelum Record dinyalakan. Kalau Record sudah aktif saat
+fixture ditulis, seluruh teks menjadi satu redline Insert dan penghapusan X
+tidak muncul sebagai `in_deletion`, sehingga bug tidak reproduksi.
+
+**Perbaikan** (belum di-deploy): `find_text_ranges(skip_deleted=True)` dipakai
+kedua jalur replace-all; filter diterapkan sebelum `limit`, sehingga match
+terhapus tidak menghabiskan kuota 200. `find_paragraph_element()` menolak
+indeks negatif, dan validasi di `add_ai_summary()` dipindah sebelum penghapusan
+annotation lama. `DocumentService.not_a_paragraph()` dipakai oleh tool
+paragraph yang relevan. Test: `tests/test_writer_range_safety.py`,
+`tests/test_paragraph_target_guards.py`, dan smoke `replace-all skips
+deletions`, `negative paragraph index`, `table slot is not a paragraph`.
+`pytest`: 540 passed.
+
+### Lulus / ternyata bukan bug
+
+- Replace-all `X` → `XX` pada dua match di tubuh teks: dua replacement, teks
+  `XX XX`, tidak ada penggantian berulang.
+- `text_find(start=hit.start)` setelah paragraph break menemukan match yang
+  sama; `text_get_range` pada offset itu mengembalikan teks yang benar.
+- `expect` menolak offset basi tanpa mutasi (`code:"range_mismatch"`), dan
+  menerima offset segar.
+- Offset sel tabel: `text_find` memberi offset document-wide plus metadata
+  (`in_table`, `table`, `cell`, `cell_start`, `cell_end`);
+  `text_apply_range` tepat mengenai A1 — setelah redline diterima isi sel
+  `CHANGED in cell`.
+- Dokumen yang hanya berisi tabel: find, range read dan range write berhasil.
+- Replace-all lintas dua sel berbeda: `Xalpha`/`Xbeta` → `Yalpha`/`Ybeta`.
+  Catatan "belum jadi acceptance test" di
+  `docs/analysis/text-find-range-analysis.md:295` ternyata lolos pada fixture
+  ini.
+
+### Belum teruji
+
+- View cursor di dalam sel tabel. Tidak ada **tool MCP** yang menempatkan view
+  cursor; satu-satunya tool yang menyentuh selection adalah `table_size`, dan
+  itu memulihkan selection lama setelah dispatch. Uji lanjutan dengan fokus
+  jendela + `SendKeys`/klik mouse memang bisa menggeser cursor antar paragraf
+  tubuh (terbukti dari probe `text_apply_range(target:"selection")` yang
+  masuk ke `Ga|mma` dan ke awal `Gamma`), tetapi klik/arrow tidak berhasil
+  menempatkan cursor ke dalam sel. Jadi `save_view_cursor()` dari upstream
+  masih belum terverifikasi langsung — pernyataan "mustahil diuji" terlalu
+  kuat; yang benar adalah "tidak bisa diuji lewat tool MCP yang ada".
