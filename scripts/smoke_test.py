@@ -2234,7 +2234,8 @@ def check_replace_all_skips_tracked_deletions(h):
     h.call("change_accept_all")
     text = [p["text"] for p in
             h.call("text_read", start_index=0, count=4)["paragraphs"]]
-    if not text or text[0] != "A B Y C":
+    # Only the X was deleted, so the space before and after it both stay.
+    if not text or text[0] != "A  B Y C":
         problems.append("accepted text was %r" % text)
 
     # When every match is a tracked deletion, say so instead of claiming
