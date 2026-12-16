@@ -140,13 +140,17 @@ def broadcast_notification(method, params=None):
 class MCPProtocolHandler:
     """MCP JSON-RPC protocol — route handlers for the HTTP server."""
 
-    def __init__(self, services, tool_filter=None):
+    def __init__(self, services, tool_filter=None, expose_all=False):
         self.services = services
         self.tool_registry = services.tools
         # set of tool names, or None for all. Names are normalised through
         # the alias map so a custom endpoint configured with a tool's
         # former name keeps working after a rename.
         self.tool_filter = self._normalise_filter(tool_filter)
+        # /mcp/all: advertise tools for every document type currently open,
+        # instead of only the active document's type. Execution still checks
+        # the type of the target document (_document, else the active one).
+        self.expose_all = bool(expose_all)
         self.event_bus = getattr(services, "events", None)
         self.version = "unknown"
         try:
@@ -361,6 +365,48 @@ class MCPProtocolHandler:
 
     def _mcp_initialize(self, params):
         client_version = params.get("protocolVersion", MCP_PROTOCOL_VERSION)
+        instructions = (
+            "Nelson edits documents that are open in LibreOffice right "
+            "now. You are working on the user's live document, not a "
+            "copy: edits appear on their screen immediately and there is "
+            "no separate commit step.\n"
+            "\n"
+            "START HERE. Call doc_list_open first to see what is already "
+            "open. If the user names a document, it is probably one of "
+            "those, or in doc_recent — open it with doc_open. Only call "
+            "doc_create when they explicitly want a NEW empty document; "
+            "it does not open theirs.\n"
+            "\n"
+            "IN A WRITER DOCUMENT, call nav_outline before editing. It "
+            "returns the heading tree with stable bookmarks, and "
+            "'bookmark:NAME' keeps pointing at the right place after "
+            "edits shift paragraph numbers. Prefer it to counting "
+            "paragraphs.\n"
+            "\n"
+        )
+        if self.expose_all:
+            instructions += (
+                "THIS ENDPOINT EXPOSES ALL TOOLS for the document types "
+                "currently open in LibreOffice, regardless of which window "
+                "has focus. Before calling a tool, pass _document (from "
+                "doc_list_open) to target the intended document: without "
+                "it, tools work on the active document and a tool for a "
+                "different type returns incompatible_doc_type.\n"
+                "\n"
+            )
+        else:
+            instructions += (
+                "THE TOOL LIST DEPENDS on the type of the active document, "
+                "so a tool you need may be absent simply because the wrong "
+                "document is in front. Switching documents changes the list "
+                "and you are notified when it does.\n"
+                "\n"
+            )
+        instructions += (
+            "BEFORE A LARGE OR DESTRUCTIVE EDIT, prefer doc_save_as to "
+            "work on a copy. Undo exists (doc_undo) but does not survive "
+            "closing the document."
+        )
         return {
             "protocolVersion": client_version,
             "capabilities": {
@@ -372,41 +418,23 @@ class MCPProtocolHandler:
                 "name": "Nelson MCP",
                 "version": self.version,
             },
-            "instructions": (
-                "Nelson edits documents that are open in LibreOffice right "
-                "now. You are working on the user's live document, not a "
-                "copy: edits appear on their screen immediately and there is "
-                "no separate commit step.\n"
-                "\n"
-                "START HERE. Call doc_list_open first to see what is already "
-                "open. If the user names a document, it is probably one of "
-                "those, or in doc_recent — open it with doc_open. Only call "
-                "doc_create when they explicitly want a NEW empty document; "
-                "it does not open theirs.\n"
-                "\n"
-                "IN A WRITER DOCUMENT, call nav_outline before editing. It "
-                "returns the heading tree with stable bookmarks, and "
-                "'bookmark:NAME' keeps pointing at the right place after "
-                "edits shift paragraph numbers. Prefer it to counting "
-                "paragraphs.\n"
-                "\n"
-                "THE TOOL LIST DEPENDS on the type of the active document, "
-                "so a tool you need may be absent simply because the wrong "
-                "document is in front. Switching documents changes the list "
-                "and you are notified when it does.\n"
-                "\n"
-                "BEFORE A LARGE OR DESTRUCTIVE EDIT, prefer doc_save_as to "
-                "work on a copy. Undo exists (doc_undo) but does not survive "
-                "closing the document."
-            ),
+            "instructions": instructions,
         }
 
     def _mcp_ping(self, params):
         return {}
 
     def _mcp_tools_list(self, params):
-        doc_type = self._detect_active_doc_type()
-        schemas = self.tool_registry.get_mcp_schemas(doc_type)
+        if self.expose_all:
+            # Union of the types of all open documents. With nothing open,
+            # None means "no type filter" so doc_open/doc_create and every
+            # other tool stay discoverable.
+            doc_types = self._detect_open_doc_types()
+            schemas = self.tool_registry.get_mcp_schemas_for_doc_types(
+                doc_types)
+        else:
+            doc_type = self._detect_active_doc_type()
+            schemas = self.tool_registry.get_mcp_schemas(doc_type)
         if self.tool_filter:
             schemas = [s for s in schemas if s["name"] in self.tool_filter]
         return {"tools": schemas}
@@ -790,7 +818,7 @@ class MCPProtocolHandler:
     def handle_tool_reference(self, handler):
         """GET /api/tools — HTML tool reference page."""
         from plugin.framework.http_server import send_cors_headers
-        schemas = self.tool_registry.get_mcp_schemas()
+        schemas = self.tool_registry.get_mcp_schemas_for_doc_types()
 
         html = ['<!DOCTYPE html><html><head>',
                 '<meta charset="utf-8">',
@@ -873,6 +901,22 @@ class MCPProtocolHandler:
             log.debug("active document refresh for tools/list failed",
                       exc_info=True)
         return watcher.snapshot().get("doc_type")
+
+    def _detect_open_doc_types(self):
+        """Types of all open documents, read from the watcher's snapshot.
+
+        None means "no type filter": no document is open, so /mcp/all must
+        still advertise doc_open/doc_create and the other universal tools.
+        """
+        watcher = self.services.get("active_document")
+        if watcher is None:
+            return None
+        try:
+            execute_on_main_thread(watcher.refresh, timeout=5.0)
+        except Exception:
+            log.debug("open document refresh for tools/list failed",
+                      exc_info=True)
+        return watcher.snapshot().get("open_doc_types") or None
 
     def _read_body(self, handler):
         from plugin.framework.http_server import read_json_body

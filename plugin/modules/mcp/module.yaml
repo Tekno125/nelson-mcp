@@ -61,6 +61,12 @@ config:
         label: Enabled
         widget: checkbox
         default: true
+      expose_all:
+        type: boolean
+        label: Expose all open document types
+        widget: checkbox
+        default: false
+        helper: "Advertise tools for every document type currently open, instead of only the active one. Leave 'Tools' empty to expose them all."
       tools:
         type: string
         label: Tools (one per line)

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- **`/mcp/all` endpoint.** Advertises tools for every document type currently
+  open in LibreOffice, instead of only the active document's type. With no
+  document open it advertises all tools so `doc_open`/`doc_create` remain
+  discoverable. Custom endpoints can get the same behaviour with a new
+  `expose_all` option. Registering the route does not by itself enlarge a
+  client's context: tools are only sent to a client that connects there.
+
 ### Fixed
 
 - **`text_find` matches inside table cells were not usable as ranges.**

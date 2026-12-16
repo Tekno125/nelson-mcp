@@ -110,11 +110,13 @@ class MCPModule(ModuleBase):
 
         self._services = services
         self._protocol = None
+        self._all_protocol = None
         self._routes_registered = False
         # Replaces the 2-second poller: kept up to date by document events
         # on the main thread, read by /health without UNO (#2625, #24).
         self._active_doc = ActiveDocumentWatcher(
-            services.document, on_type_change=self._on_doc_type_change)
+            services.document, on_type_change=self._on_doc_type_change,
+            on_types_change=self._on_open_types_change)
         services.register_instance("active_document", self._active_doc)
 
         if services.config.proxy_for(self.name).get("enabled"):
@@ -145,6 +147,14 @@ class MCPModule(ModuleBase):
         routes.add("POST", "/mcp", p.handle_mcp_post, raw=True)
         routes.add("GET", "/mcp", p.handle_mcp_sse, raw=True)
         routes.add("DELETE", "/mcp", p.handle_mcp_delete, raw=True)
+
+        # /mcp/all — tools for every document type currently open, not just
+        # the active one. Still respects tool execution's per-document gate.
+        all_p = MCPProtocolHandler(services, expose_all=True)
+        self._all_protocol = all_p
+        routes.add("POST", "/mcp/all", all_p.handle_mcp_post, raw=True)
+        routes.add("GET", "/mcp/all", all_p.handle_mcp_sse, raw=True)
+        routes.add("DELETE", "/mcp/all", all_p.handle_mcp_delete, raw=True)
 
         # Legacy SSE transport (raw — streaming)
         routes.add("POST", "/sse", p.handle_sse_post, raw=True)
@@ -196,20 +206,26 @@ class MCPModule(ModuleBase):
                 if line and not line.startswith("#"):
                     tool_filter.add(line)
 
-            if not tool_filter:
-                continue  # skip endpoints with no tools defined
+            raw_all = ep.get("expose_all", False)
+            expose_all = (raw_all.strip().lower() in ("true", "1", "yes", "on")
+                          if isinstance(raw_all, str) else bool(raw_all))
+            if not tool_filter and not expose_all:
+                continue  # skip endpoints with no tools and no all flag
 
             # Create a filtered protocol handler
             from plugin.modules.mcp.protocol import MCPProtocolHandler
             handler = MCPProtocolHandler(services,
-                                         tool_filter=tool_filter)
+                                         tool_filter=tool_filter,
+                                         expose_all=expose_all)
 
             routes.add("POST", path, handler.handle_mcp_post, raw=True)
             routes.add("GET", path, handler.handle_mcp_sse, raw=True)
             routes.add("DELETE", path, handler.handle_mcp_delete, raw=True)
             self._custom_routes.append(path)
-            log.info("Custom MCP endpoint: %s (%s, %d tools)",
-                     path, name, len(tool_filter))
+            log.info("Custom MCP endpoint: %s (%s, %s tools, expose_all=%s)",
+                     path, name,
+                     len(tool_filter) if tool_filter else "all",
+                     expose_all)
 
     def start(self, services):
         """Main thread: listen to document events for the active document."""
@@ -222,18 +238,27 @@ class MCPModule(ModuleBase):
     def _on_doc_type_change(self, doc_type):
         """The active document type changed: SSE clients refetch tools/list,
         since the tool set is filtered by document type (#24)."""
+        self._notify_tools_changed("Active doc type -> %s" % doc_type)
+
+    def _on_open_types_change(self, doc_types):
+        """The set of open document types changed: /mcp/all's tool list did too."""
+        self._notify_tools_changed(
+            "Open doc types -> %s" % sorted(doc_types))
+
+    def _notify_tools_changed(self, reason):
         from plugin.modules.mcp.protocol import (
             broadcast_notification, _sse_has_clients)
         if not _sse_has_clients():
             return
         n = broadcast_notification("notifications/tools/list_changed")
-        log.info("Active doc type -> %s; notified %d MCP client(s)",
-                 doc_type, n)
+        log.info("%s; notified %d MCP client(s)", reason, n)
 
     def _unregister_routes(self, services):
         routes = services.http_routes
         for method, path in [
             ("POST", "/mcp"), ("GET", "/mcp"), ("DELETE", "/mcp"),
+            ("POST", "/mcp/all"), ("GET", "/mcp/all"),
+            ("DELETE", "/mcp/all"),
             ("POST", "/sse"), ("POST", "/messages"), ("GET", "/sse"),
             ("GET", "/health"), ("GET", "/api/tools"),
         ]:
@@ -245,6 +270,7 @@ class MCPModule(ModuleBase):
         self._custom_routes = []
         self._routes_registered = False
         self._protocol = None
+        self._all_protocol = None
         log.info("MCP routes unregistered")
 
     def shutdown(self):

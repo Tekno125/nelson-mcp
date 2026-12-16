@@ -184,12 +184,44 @@ class ToolRegistry:
                 continue
             yield tool
 
+    def tools_for_doc_types(self, doc_types):
+        """Return tools compatible with any type in *doc_types*.
+
+        Unlike :meth:`tools_for_doc_type`, ``None`` or an empty collection
+        means *no* type filter: every tool is returned. This is what the
+        /mcp/all endpoint uses as a fallback when no document is open, and
+        what the tool reference page uses to list everything.
+        """
+        wanted = set(doc_types) if doc_types else None
+        for tool in self._tools.values():
+            tool_types = tool.doc_types
+            if (wanted is not None and tool_types is not None
+                    and not wanted.intersection(tool_types)):
+                continue
+            if tool.requires_service and not self._service_available(
+                    tool.requires_service):
+                continue
+            yield tool
+
     # ── Schema generation ─────────────────────────────────────────────
 
     def get_mcp_schemas(self, doc_type=None):
         """Return list of MCP tools/list schemas."""
         return [to_mcp_schema(t, doc_type)
                 for t in self.tools_for_doc_type(doc_type)]
+
+    def get_mcp_schemas_for_doc_types(self, doc_types=None):
+        """Schemas for tools matching *any* of the given document types.
+
+        With a single type, type-specific option blocks are pruned as usual.
+        With several types (or none) the full schema is kept, since more
+        than one block — or every block — can apply.
+        """
+        wanted = set(doc_types) if doc_types else None
+        single = next(iter(wanted)) if wanted is not None and len(wanted) == 1 \
+            else None
+        return [to_mcp_schema(t, single)
+                for t in self.tools_for_doc_types(wanted)]
 
     # ── Execution ─────────────────────────────────────────────────────
 
@@ -237,7 +269,8 @@ class ToolRegistry:
                 "status": "error",
                 "code": "incompatible_doc_type",
                 "message": err_msg,
-                "hint": "Open a %s document first." % "/".join(tool.doc_types),
+                "hint": ("Open a %s document first, or pass _document to "
+                         "target one." % "/".join(tool.doc_types)),
                 "retryable": False,
             }
 

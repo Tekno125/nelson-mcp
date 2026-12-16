@@ -385,6 +385,21 @@ A preset only curates `tools/list` — it is not a read-only/security boundary,
 so dual-mode tools with `action="get"` were deliberately kept out of
 `writer-read` (the same tool could also apply edits).
 
+`/mcp/all` is a built-in route (enabled with `/mcp`) that advertises tools for
+the **union of the types of all open documents**, not just the active one;
+with none open it advertises every tool. `ActiveDocumentWatcher.refresh()`
+(main thread) computes `open_doc_types` from `desktop.getComponents()`, and a
+change fires the same `notifications/tools/list_changed` as an active-type
+switch. `MCPProtocolHandler(expose_all=True)` uses `get_mcp_schemas_for_doc_types()`;
+`tools_for_doc_types(None)` means *no* type filter, unlike the older
+`tools_for_doc_type(None)` which returns only universal tools. Custom endpoints
+get the same behaviour via `expose_all: true` (checkbox in `module.yaml`).
+Execution is still gated by the **target** document's type (`_document`, else
+active), so a visible tool for another open type returns `incompatible_doc_type`
+when called without `_document` — the all-endpoint `initialize` instructions
+say so. `GET /api/tools` now also lists every tool instead of universal-only.
+Tests: `tests/test_mcp_all_endpoint.py`; smoke check `/mcp/all endpoint`.
+
 ## Verifying a change
 
 Nelson runs inside LibreOffice, so a change is not verified until a real

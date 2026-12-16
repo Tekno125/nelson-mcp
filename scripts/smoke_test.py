@@ -275,12 +275,12 @@ class Harness:
 
     # -- talking to it ----------------------------------------------
 
-    def rpc(self, method, params=None):
+    def rpc_at(self, path, method, params=None):
         self._id += 1
         body = json.dumps({"jsonrpc": "2.0", "id": self._id,
                            "method": method, "params": params or {}})
         req = urllib.request.Request(
-            "http://localhost:%d/mcp" % self.port,
+            "http://localhost:%d%s" % (self.port, path),
             data=body.encode("utf-8"),
             headers={"Content-Type": "application/json",
                      "Accept": "application/json, text/event-stream"})
@@ -289,6 +289,9 @@ class Harness:
         if "error" in payload:
             raise Fail("%s -> %s" % (method, payload["error"]))
         return payload["result"]
+
+    def rpc(self, method, params=None):
+        return self.rpc_at("/mcp", method, params)
 
     def call(self, tool, **args):
         """Call a tool and return its parsed result."""
@@ -324,6 +327,9 @@ class Harness:
 
     def tool_names(self):
         return {t["name"] for t in self.rpc("tools/list")["tools"]}
+
+    def tool_names_at(self, path):
+        return {t["name"] for t in self.rpc_at(path, "tools/list")["tools"]}
 
     def uno_record_changes(self):
         """Read RecordChanges per document straight from LibreOffice.
@@ -556,6 +562,28 @@ def check_doc_type_filtering(h):
     if "calc_sheet" not in calc:
         raise Fail("Calc session does not advertise calc_sheet")
     return "writer=%d calc=%d, correctly filtered" % (len(writer), len(calc))
+
+
+def check_all_endpoint(h):
+    """/mcp/all advertises tools for every open document type, not just the
+    active one. The default /mcp must keep its old filtering."""
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    writer_only = h.tool_names_at("/mcp/all")
+    if "text_read" not in writer_only:
+        raise Fail("/mcp/all with only Writer open misses text_read")
+    if "calc_sheet" in writer_only:
+        raise Fail("/mcp/all advertises Calc tools with only Writer open")
+
+    h.call("doc_create", doc_type="calc")
+    both = h.tool_names_at("/mcp/all")
+    if "text_read" not in both or "calc_sheet" not in both:
+        raise Fail("/mcp/all does not union Writer and Calc tools")
+    default = h.tool_names()
+    if "calc_sheet" not in default or "text_read" in default:
+        raise Fail("default /mcp stopped filtering by the active document")
+    return "writer=%d both=%d default=%d" % (
+        len(writer_only), len(both), len(default))
 
 
 def check_alias_still_resolves(h):
@@ -3764,6 +3792,7 @@ CHECKS = [
     ("tools listed", check_tools_listed),
     ("no document is no document (#43)", check_no_document_is_no_document),
     ("doc-type filtering", check_doc_type_filtering),
+    ("/mcp/all endpoint", check_all_endpoint),
     ("deprecated aliases", check_alias_still_resolves),
     ("mutation classification", check_mutation_classification),
     ("document round-trip", check_round_trip),
