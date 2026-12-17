@@ -140,17 +140,18 @@ def broadcast_notification(method, params=None):
 class MCPProtocolHandler:
     """MCP JSON-RPC protocol — route handlers for the HTTP server."""
 
-    def __init__(self, services, tool_filter=None, expose_all=False):
+    def __init__(self, services, tool_filter=None, open_documents=False):
         self.services = services
+        # True: list the tools of every open document's type, not only the
+        # active one's. Calls still target the active document unless
+        # _document names another.
+        self.open_documents = bool(open_documents)
         self.tool_registry = services.tools
         # set of tool names, or None for all. Names are normalised through
         # the alias map so a custom endpoint configured with a tool's
-        # former name keeps working after a rename.
+        # former name keeps working after a rename. Wildcards are kept as
+        # patterns by _normalise_filter().
         self.tool_filter = self._normalise_filter(tool_filter)
-        # /mcp/all: advertise tools for every document type currently open,
-        # instead of only the active document's type. Execution still checks
-        # the type of the target document (_document, else the active one).
-        self.expose_all = bool(expose_all)
         self.event_bus = getattr(services, "events", None)
         self.version = "unknown"
         try:
@@ -160,20 +161,37 @@ class MCPProtocolHandler:
             pass
 
     def _normalise_filter(self, tool_filter):
-        """Map any deprecated tool names in a custom endpoint to current ones."""
+        """Map deprecated tool names in an endpoint to current ones.
+
+        A line holding a wildcard (``table_*``) names a tool family and is
+        kept as a pattern, so the family can be switched on or off with
+        one line and tools later added to it follow.
+        """
         if not tool_filter:
             return tool_filter
         resolve = getattr(self.tool_registry, "resolve_alias", None)
-        if resolve is None:
-            return tool_filter
         out = set()
         for name in tool_filter:
-            current = resolve(name)
+            if any(c in name for c in "*?["):
+                out.add(name)
+                continue
+            current = resolve(name) if resolve else None
             if current:
                 log.info("Custom endpoint lists deprecated tool '%s' → '%s'",
                          name, current)
             out.add(current or name)
         return out
+
+    def _allows(self, name):
+        """True when this endpoint exposes the tool *name*."""
+        if not self.tool_filter:
+            return True
+        if name in self.tool_filter:
+            return True
+        import fnmatch
+        return any(fnmatch.fnmatchcase(name, pattern)
+                   for pattern in self.tool_filter
+                   if any(c in pattern for c in "*?["))
 
     # ── Raw handlers (receive GenericRequestHandler) ─────────────────
 
@@ -363,6 +381,20 @@ class MCPProtocolHandler:
 
     # ── MCP method handlers ──────────────────────────────────────────
 
+    def _tool_list_note(self):
+        if self.open_documents:
+            return ("THE TOOL LIST COVERS every type of document open in "
+                    "LibreOffice, not only the one in front. A tool works on "
+                    "the active document unless you pass _document (from "
+                    "doc_list_open) to name another; a tool for another "
+                    "type answers incompatible_doc_type.\n"
+                    "\n")
+        return ("THE TOOL LIST DEPENDS on the type of the active document, "
+                "so a tool you need may be absent simply because the wrong "
+                "document is in front. Switching documents changes the list "
+                "and you are notified when it does.\n"
+                "\n")
+
     def _mcp_initialize(self, params):
         client_version = params.get("protocolVersion", MCP_PROTOCOL_VERSION)
         instructions = (
@@ -384,24 +416,7 @@ class MCPProtocolHandler:
             "paragraphs.\n"
             "\n"
         )
-        if self.expose_all:
-            instructions += (
-                "THIS ENDPOINT EXPOSES ALL TOOLS for the document types "
-                "currently open in LibreOffice, regardless of which window "
-                "has focus. Before calling a tool, pass _document (from "
-                "doc_list_open) to target the intended document: without "
-                "it, tools work on the active document and a tool for a "
-                "different type returns incompatible_doc_type.\n"
-                "\n"
-            )
-        else:
-            instructions += (
-                "THE TOOL LIST DEPENDS on the type of the active document, "
-                "so a tool you need may be absent simply because the wrong "
-                "document is in front. Switching documents changes the list "
-                "and you are notified when it does.\n"
-                "\n"
-            )
+        instructions += self._tool_list_note()
         instructions += (
             "BEFORE A LARGE OR DESTRUCTIVE EDIT, prefer doc_save_as to "
             "work on a copy. Undo exists (doc_undo) but does not survive "
@@ -425,18 +440,18 @@ class MCPProtocolHandler:
         return {}
 
     def _mcp_tools_list(self, params):
-        if self.expose_all:
-            # Union of the types of all open documents. With nothing open,
-            # None means "no type filter" so doc_open/doc_create and every
-            # other tool stay discoverable.
-            doc_types = self._detect_open_doc_types()
-            schemas = self.tool_registry.get_mcp_schemas_for_doc_types(
-                doc_types)
+        doc_type = self._detect_active_doc_type()
+        if self.open_documents:
+            watcher = self.services.get("active_document")
+            types = set(watcher.snapshot().get("open_doc_types") or ()) \
+                if watcher is not None else set()
+            if doc_type:
+                types.add(doc_type)
+            schemas = self.tool_registry.get_mcp_schemas_for_types(types)
         else:
-            doc_type = self._detect_active_doc_type()
             schemas = self.tool_registry.get_mcp_schemas(doc_type)
         if self.tool_filter:
-            schemas = [s for s in schemas if s["name"] in self.tool_filter]
+            schemas = [s for s in schemas if self._allows(s["name"])]
         return {"tools": schemas}
 
     def _mcp_resources_list(self, params):
@@ -454,7 +469,7 @@ class MCPProtocolHandler:
         # current one so aliases work on filtered endpoints too.
         resolve = getattr(self.tool_registry, "resolve_alias", None)
         canonical = (resolve(tool_name) if resolve else None) or tool_name
-        if self.tool_filter and canonical not in self.tool_filter:
+        if not self._allows(canonical):
             raise ValueError(
                 "Tool '%s' not available on this endpoint" % tool_name)
 
@@ -901,22 +916,6 @@ class MCPProtocolHandler:
             log.debug("active document refresh for tools/list failed",
                       exc_info=True)
         return watcher.snapshot().get("doc_type")
-
-    def _detect_open_doc_types(self):
-        """Types of all open documents, read from the watcher's snapshot.
-
-        None means "no type filter": no document is open, so /mcp/all must
-        still advertise doc_open/doc_create and the other universal tools.
-        """
-        watcher = self.services.get("active_document")
-        if watcher is None:
-            return None
-        try:
-            execute_on_main_thread(watcher.refresh, timeout=5.0)
-        except Exception:
-            log.debug("open document refresh for tools/list failed",
-                      exc_info=True)
-        return watcher.snapshot().get("open_doc_types") or None
 
     def _read_body(self, handler):
         from plugin.framework.http_server import read_json_body

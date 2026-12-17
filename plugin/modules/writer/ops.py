@@ -129,8 +129,13 @@ def body_offsets(text):
     drift. A table's span is measured: the offset of the paragraph after it,
     minus one so the table's inclusive end does not overlap that paragraph.
     The extra field is the local start for a paragraph, or the cell spans for
-    a table. Cell spans make offsets inside a table addressable instead of
-    snapping to the table's edge.
+    a table.
+
+    Cell spans are mapped against the string the body cursor actually reads
+    across the table, not only counted arithmetically. A merged cell covers
+    places that read as empty paragraphs, so counting getCellNames() alone
+    drifts. Spans that cannot be mapped are marked ``mapped=False`` and
+    callers keep the table whole rather than returning a wrong offset.
     """
     width = _break_width(text)
     layout = []
@@ -147,16 +152,64 @@ def body_offsets(text):
             offset = _measure(text, el.getStart())
             entry = layout[-1]
             entry[3] = max(entry[2], offset - 1)
-            entry[4] = _cell_spans(entry[0], entry[2], entry[3], width)
+            run_text = _body_slice(text, entry[2], el.getStart(), width)
+            entry[4] = _mapped_spans(entry[0], entry[2], entry[3], width,
+                                     run_text)
             after_table = False
         end = offset + len(el.getString())
         layout.append([el, False, offset, end, offset])
         offset = end + width
     if after_table:
         entry = layout[-1]
-        entry[4] = _cell_spans(entry[0], entry[2], width=width)
-        entry[3] = entry[4][-1]["end"] if entry[4] else entry[2]
+        body_len = _body_length(text)
+        entry[3] = max(entry[2], body_len - 1)
+        run_text = _body_slice(text, entry[2], None, 0)
+        entry[4] = _mapped_spans(entry[0], entry[2], entry[3], width,
+                                 run_text)
     return layout
+
+
+def _body_length(text):
+    """Length of the cursor's string for the whole body."""
+    cursor = text.createTextCursor()
+    cursor.gotoStart(False)
+    cursor.gotoEnd(True)
+    return len(cursor.getString())
+
+
+def _body_slice(text, begin, next_start, width):
+    """Characters the body cursor reads from *begin* up to the next paragraph.
+
+    The paragraph break before *next_start* is excluded: it separates the
+    table from that paragraph, it is not part of the table. With
+    *next_start=None* the slice runs to the end of the body.
+    """
+    cursor = text.createTextCursor()
+    cursor.gotoStart(False)
+    if next_start is None:
+        cursor.gotoEnd(True)
+    else:
+        cursor.gotoRange(next_start, True)
+    value = cursor.getString()
+    end = len(value) if next_start is None else max(begin, len(value) - width)
+    return value[begin:end]
+
+
+def _mapped_spans(table, start, end, width, run_text):
+    """Cell spans mapped against *run_text*, or unmapped arithmetic spans."""
+    try:
+        spans = _cell_spans(table, start, end, width, run_text=run_text)
+        for span in spans:
+            span["mapped"] = True
+        return spans
+    except Exception:
+        log.debug("table %s cells not mapped against the body text",
+                  table.getName() if hasattr(table, "getName") else table,
+                  exc_info=True)
+        spans = _cell_spans(table, start, end, width)
+        for span in spans:
+            span["mapped"] = False
+        return spans
 
 
 def _break_width(text):
@@ -217,14 +270,22 @@ def _cell_count(cell, width=2):
     return total
 
 
-def _cell_spans(table, start, end=None, width=2):
+def _cell_spans(table, start, end=None, width=2, run_text=None):
     """[{'name', 'cell', 'table', 'start', 'end', 'nested'}] in cell order.
 
     *nested* holds the span lists of any tables inside each cell, so a match
     in a nested table can be mapped back to a document-wide offset too.
+
+    With *run_text* — what the body cursor reads across the table — each
+    cell is looked up by its actual string in turn, skipping only line ends.
+    That is what makes a merged cell's empty paragraphs count: they are in
+    the body cursor's text even though getCellNames() no longer covers that
+    position. If the text does not read that way, ValueError is raised and
+    the caller falls back to the old whole-table behaviour.
     """
     spans = []
     offset = start
+    pos = 0
     try:
         names = list(table.getCellNames())
     except Exception:
@@ -234,7 +295,18 @@ def _cell_spans(table, start, end=None, width=2):
             cell = table.getCellByName(name)
         except Exception:
             continue
-        nested, count = _cell_layout(cell, offset, width)
+        if run_text is None:
+            nested, count = _cell_layout(cell, offset, width)
+        else:
+            own = _measure_all(cell)
+            while not run_text.startswith(own, pos) \
+                    and pos < len(run_text) and run_text[pos] in "\r\n":
+                pos += 1
+            if not run_text.startswith(own, pos):
+                raise ValueError("cell %s not where expected" % name)
+            count = len(own)
+            nested, _ = _cell_layout(cell, offset, width)
+            pos += count
         spans.append({"name": name, "cell": cell, "table": table,
                       "start": offset, "end": offset + count - 1,
                       "width": width, "nested": nested})
@@ -242,6 +314,14 @@ def _cell_spans(table, start, end=None, width=2):
     if spans and end is not None:
         spans[-1]["end"] = max(spans[-1]["start"], end)
     return spans
+
+
+def _measure_all(text):
+    """The string a cursor reads over the whole of *text*."""
+    cursor = text.createTextCursor()
+    cursor.gotoStart(False)
+    cursor.gotoEnd(True)
+    return cursor.getString()
 
 
 def _cell_layout(cell, start, width=2):
@@ -313,15 +393,32 @@ def body_offset(text, point, layout=None):
     for entry in layout:
         if not entry[1]:
             continue
-        base = _cell_base(entry[4] or [], table, cell)
+        spans = entry[4] or []
+        base = _cell_base(spans, table, cell)
         if base is not None:
             return base + _measure(owner, point.getStart())
+        if _spans_have_table(spans, table):
+            # Cells could not be mapped: keep the table whole instead of
+            # returning a body-cursor offset measured from a cell point.
+            return entry[2]
     return _measure(text, point.getStart())
+
+
+def _spans_have_table(spans, table):
+    """Whether *spans* (or a nested list) describes *table*."""
+    for span in spans:
+        if _same_table(span["table"], table):
+            return True
+        if _spans_have_table(span.get("nested") or [], table):
+            return True
+    return False
 
 
 def _cell_base(spans, table, cell):
     """Document offset of *cell*, searching nested tables as needed."""
     for span in spans:
+        if span.get("mapped") is False:
+            continue
         if _same_table(span["table"], table):
             index = _cell_index(spans, cell)
             if index is not None:
@@ -347,6 +444,8 @@ def position_at(text, layout, offset, at_end=False, allow_cells=True):
         if is_table and s <= offset <= (e or s):
             if allow_cells:
                 for span in extra or []:
+                    if span.get("mapped") is False:
+                        continue
                     if span["start"] <= offset <= span["end"]:
                         return _cell_point(span, offset, at_end)
             if at_end:

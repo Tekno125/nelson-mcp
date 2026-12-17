@@ -5,6 +5,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from plugin.modules.writer import ops
 
 
@@ -33,6 +35,23 @@ class Para:
         return self.text
 
 
+class Cursor:
+    def __init__(self, value):
+        self.value = value
+
+    def gotoStart(self, _expand):
+        pass
+
+    def gotoEnd(self, _expand):
+        pass
+
+    def gotoRange(self, _range, _expand):
+        pass
+
+    def getString(self):
+        return self.value
+
+
 class Cell:
     def __init__(self, name, paragraphs):
         self.name = name
@@ -45,6 +64,10 @@ class Cell:
 
     def createEnumeration(self):
         return Enum([Para(p) for p in self.paragraphs])
+
+    def createTextCursor(self):
+        return Cursor("\r\n".join(self.paragraphs) + "\r\n"
+                      if self.paragraphs else "")
 
 
 class Table:
@@ -83,31 +106,25 @@ def test_body_offsets_includes_a_trailing_table_without_a_following_paragraph():
         def createEnumeration(self):
             return Enum([table])
 
+        def createTextCursor(self):
+            return Cursor("charlie\r\n")
+
     layout = ops.body_offsets(Body())
     assert layout[0][2:4] == [0, 8]
     assert [(span["start"], span["end"]) for span in layout[0][4]] == [(0, 8)]
+    assert all(span["mapped"] for span in layout[0][4])
 
 
 def test_document_length_includes_a_table_only_body():
     cell = Cell("A1", ["charlie"])
     table = Table("Table1", [cell])
 
-    class Cursor:
-        def gotoStart(self, _expand):
-            pass
-
-        def gotoEnd(self, _expand):
-            pass
-
-        def getString(self):
-            return ""
-
     class Body:
         def createEnumeration(self):
             return Enum([table])
 
         def createTextCursor(self):
-            return Cursor()
+            return Cursor("charlie\r\n")
 
     class Model:
         def getText(self):
@@ -123,6 +140,9 @@ def test_position_at_resolves_a_table_only_offset_into_its_cell():
     class Body:
         def createEnumeration(self):
             return Enum([table])
+
+        def createTextCursor(self):
+            return Cursor("charlie\r\n")
 
         def getStart(self):
             return "body-start"
@@ -156,6 +176,31 @@ def test_cell_count_honours_a_one_character_break_width():
     spans = ops._cell_spans(Table("Table1", [cell]), 0, width=1)
     assert spans[0]["end"] == 5
     assert spans[0]["width"] == 1
+
+
+def test_merged_cell_empty_paragraph_is_counted_from_the_body_text():
+    # A merged cell keeps only its own name, but the body cursor still reads
+    # an empty paragraph for the place it covers. Mapping against that text
+    # must not shift the cells that follow it.
+    merged = Cell("A1", ["alpha", ""])
+    table = Table("Table1", [merged, Cell("A2", ["charlie"])])
+    run_text = "alpha\r\n\r\ncharlie\r\n"
+    spans = ops._cell_spans(table, 10, width=2, run_text=run_text)
+    own = len(_measure_all(merged))
+    assert [(s["start"], s["end"]) for s in spans] == [
+        (10, 10 + own - 1), (10 + own, 10 + own + len("charlie\r\n") - 1)]
+
+
+def test_unmappable_cells_fall_back_and_are_marked():
+    table = Table("Table1", [Cell("A1", ["charlie"])])
+    with pytest.raises(ValueError):
+        ops._cell_spans(table, 0, width=2, run_text="something else")
+    spans = ops._mapped_spans(table, 0, 8, 2, "something else")
+    assert all(span["mapped"] is False for span in spans)
+
+
+def _measure_all(cell):
+    return cell.createTextCursor().getString()
 
 
 def test_cell_spans_are_contiguous_in_writer_cell_order():

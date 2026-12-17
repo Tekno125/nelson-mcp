@@ -35,9 +35,9 @@ Everything is set in **Tools > Options > Nelson**. For example, the HTTP page se
 
 ## Features
 
-- **161 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (113 with a Writer document, 50 with Calc). `/mcp/all` instead lists tools for every document type currently open
+- **161 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (113 with a Writer document, 50 with Calc). A custom endpoint with *Every open document type* lists tools for every document type currently open instead
 - **Self-configuring agents** — with the config API on, an agent reads and changes Nelson's settings itself (read limits, exchange format, the name on its changes), while the settings that protect you stay reserved to Options. See [Let the agent configure Nelson](#let-the-agent-configure-nelson)
-- **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, calc, gallery) or create your own filtered endpoints, optionally with `expose_all` to cover every open document type
+- **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, calc, gallery) or create your own filtered endpoints, optionally with *Every open document type* (`open_documents`) to cover every open document type. Tool lines, including wildcards such as `table_*`, still narrow the list
 - **Writer, Calc, Draw, Impress** — tools adapt to the active document type
 - **Calc `=PROMPT()`** — call an LLM directly from a spreadsheet cell
 - **Built-in launchers** — launch Claude Code, Gemini CLI, or OpenCode directly from LibreOffice with one click. Nelson handles MCP config, prompt injection, and working directory setup automatically
@@ -161,7 +161,7 @@ the narrowing happens on its own. In order of how much they cut:
 | Lever | What it does | Where |
 |---|---|---|
 | **Document type** | The tool list follows the active document — about 113 tools for Writer, 50 for Calc, out of 161. Automatic, and clients are notified when it changes | nothing to configure |
-| **`/mcp/all`** | Same URL otherwise, but the tool list covers the union of the document types you have open (Writer + Calc, etc.). Falls back to all tools when nothing is open. Point your AI client at `/mcp/all` to use it | nothing to configure |
+| **Every open document type** | On a custom endpoint, the tool list covers the union of the document types you have open (Writer + Calc, etc.). Its tool lines still narrow it; with nothing open it lists only tools that need no document | Options > Nelson MCP > MCP, endpoint checkbox |
 | **Unconfigured features hide themselves** | Gallery and AI-image tools disappear entirely until you configure a gallery or an image provider. Launchers and tunnels expose no tools at all | nothing to configure |
 | **Custom endpoints** | Expose exactly the tools you choose on their own URL, e.g. 8 tools on `/mcp/minimal`. The surest way to keep a small model on the rails | Options > Nelson MCP > MCP |
 | **Presets** | Ready-made endpoint tool lists: `minimal`, `writer-edit`, `writer-read`, `calc`, `gallery`. Static lists — new tools are not added automatically | Options > Nelson MCP > MCP |
@@ -172,12 +172,13 @@ the narrowing happens on its own. In order of how much they cut:
 So a Calc user is already down to 48 tools without touching anything, and a
 custom endpoint takes that to whatever you like.
 
-`/mcp/all` is opt-in by URL: no tools are sent there until a client connects,
-so leaving the route enabled does not enlarge an ordinary `/mcp` session. A
-tool still executes on the document it targets, so when both Writer and Calc
-are open the agent should pass `_document` (from `doc_list_open`) to choose
-which one a call applies to; otherwise the active document wins and a tool
-for another type returns `incompatible_doc_type`.
+The "every open document type" option is opt-in per endpoint: no tools are
+sent there until a client connects to that endpoint, so it does not enlarge
+an ordinary `/mcp` session. A tool still executes on the document it targets,
+so when both Writer and Calc are open the agent should pass `_document` (from
+`doc_list_open`) to choose which one a call applies to; otherwise the active
+document wins and a tool for another type returns `incompatible_doc_type`.
+Edits to an endpoint in Options apply at once, without restarting LibreOffice.
 
 What Nelson deliberately does **not** have is a switch to stop a module
 loading. It would be a seventh overlapping control, and it would buy very

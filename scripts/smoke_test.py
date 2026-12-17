@@ -293,9 +293,10 @@ class Harness:
     def rpc(self, method, params=None):
         return self.rpc_at("/mcp", method, params)
 
-    def call(self, tool, **args):
+    def call(self, tool, _path="/mcp", **args):
         """Call a tool and return its parsed result."""
-        res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        res = self.rpc_at(_path, "tools/call", {"name": tool,
+                                               "arguments": args})
         content = res.get("content") or []
         if not content:
             raise Fail("%s returned no content" % tool)
@@ -564,26 +565,45 @@ def check_doc_type_filtering(h):
     return "writer=%d calc=%d, correctly filtered" % (len(writer), len(calc))
 
 
-def check_all_endpoint(h):
-    """/mcp/all advertises tools for every open document type, not just the
-    active one. The default /mcp must keep its old filtering."""
-    h.reset()
-    h.call("doc_create", doc_type="writer")
-    writer_only = h.tool_names_at("/mcp/all")
-    if "text_read" not in writer_only:
-        raise Fail("/mcp/all with only Writer open misses text_read")
-    if "calc_sheet" in writer_only:
-        raise Fail("/mcp/all advertises Calc tools with only Writer open")
+def check_open_documents_endpoint(h):
+    """A custom endpoint can list the tools of every open document type.
 
+    Its tool lines still narrow it, and edits to the endpoint list apply
+    without a restart. With nothing open it must not fall back to all tools.
+    """
+    h.reset()
+    path = "/mcp/smoke-both"
+    h.set_config("mcp.custom_endpoints", json.dumps([{
+        "name": "both", "path": path, "enabled": True,
+        "open_documents": True,
+        "tools": "doc_list_open\ntext_read\ncalc_*"}]))
+    writer = h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", content="Writer body")
     h.call("doc_create", doc_type="calc")
-    both = h.tool_names_at("/mcp/all")
-    if "text_read" not in both or "calc_sheet" not in both:
-        raise Fail("/mcp/all does not union Writer and Calc tools")
-    default = h.tool_names()
-    if "calc_sheet" not in default or "text_read" in default:
-        raise Fail("default /mcp stopped filtering by the active document")
-    return "writer=%d both=%d default=%d" % (
-        len(writer_only), len(both), len(default))
+    problems = []
+    names = h.tool_names_at(path)
+    if "text_read" not in names or "calc_sheet" not in names:
+        problems.append("both types not listed: %s" % sorted(names))
+    if "text_set" in names:
+        problems.append("the tool lines did not narrow it: text_set listed")
+    if "text_read" in h.tool_names():
+        problems.append("/mcp lists Writer tools while Calc is in front")
+    doc_id = (writer.get("_resolved") or {}).get("doc_id") \
+        or writer.get("doc_id")
+    if doc_id:
+        read = h.call("text_read", _path=path, _document="id:%s" % doc_id)
+        if read.get("status") != "ok" or "Writer body" not in json.dumps(read):
+            problems.append("text_read with _document answered %s" % read)
+    h.set_config("mcp.custom_endpoints", "[]")
+    try:
+        h.rpc_at(path, "tools/list")
+        problems.append("the endpoint outlived its removal")
+    except Exception:
+        pass
+    if problems:
+        raise Fail("; ".join(problems))
+    return ("Writer and Calc tools listed together, narrowed by the tool "
+            "lines; _document targets the Writer document; edits apply live")
 
 
 def check_alias_still_resolves(h):
@@ -3774,6 +3794,29 @@ def check_cell_range_offsets_edge_cases(h):
         if hit["start"] != expected:
             problems.append("deleted cell offset %s, cursor says %s"
                             % (hit["start"], expected))
+    # A merged cell covering an empty cell: the body cursor reads an empty
+    # paragraph for that position, which a plain count of getCellNames()
+    # misses. Offsets must still agree with the UNO cursor.
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>Intro</p>"
+        "<table><tr><td>alpha</td><td></td></tr>"
+        "<tr><td>charlie</td><td>delta</td></tr></table>"
+        "<p>Outro</p>"))
+    h.call("table_cells", table_name="Table1", action="merge",
+           range="A1:B1")
+    for word in ("alpha", "charlie", "delta"):
+        found = h.call("text_find", search=word)["ranges"]
+        if not found:
+            problems.append("merged empty cell lost %s" % word)
+            continue
+        expected = _cell_offset_oracle(h, word)
+        if expected is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        if found[0]["start"] != expected:
+            problems.append("merged empty cell %s offset %s, cursor says %s"
+                            % (word, found[0]["start"], expected))
+
     if problems:
         raise Fail("; ".join(problems))
     return "merged cells and tracked deletions keep document-wide offsets"
@@ -3792,7 +3835,7 @@ CHECKS = [
     ("tools listed", check_tools_listed),
     ("no document is no document (#43)", check_no_document_is_no_document),
     ("doc-type filtering", check_doc_type_filtering),
-    ("/mcp/all endpoint", check_all_endpoint),
+    ("open documents endpoint", check_open_documents_endpoint),
     ("deprecated aliases", check_alias_still_resolves),
     ("mutation classification", check_mutation_classification),
     ("document round-trip", check_round_trip),

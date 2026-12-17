@@ -1,16 +1,18 @@
 # Copyright 2026 Tekno125
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pure-Python checks for the /mcp/all endpoint.
+"""Pure-Python checks for endpoints that list every open document type.
 
-It advertises tools for every document type currently open (not just the
-active one), and falls back to all tools when nothing is open. The default
-/mcp endpoint must keep its old active-document filtering.
+An endpoint with ``open_documents=True`` advertises the union of the types
+of all open documents, still narrowed by its tool lines. With nothing open
+it advertises only tools that need no document — never every tool. The
+default /mcp endpoint keeps the old active-document filtering.
 """
 
 from plugin.framework.tool_base import ToolBase
 from plugin.framework.tool_registry import ToolRegistry
 from plugin.framework.service_registry import ServiceRegistry
+from plugin.modules.mcp import _flag, parse_tool_lines
 from plugin.modules.mcp.active_doc import ActiveDocumentWatcher
 from plugin.modules.mcp.protocol import MCPProtocolHandler
 
@@ -140,10 +142,10 @@ class FakeServices:
         return self._watcher if name == "active_document" else None
 
 
-def make_handler(watcher, expose_all=False, tool_filter=None):
+def make_handler(watcher, open_documents=False, tool_filter=None):
     return MCPProtocolHandler(
         FakeServices(make_registry(), watcher),
-        expose_all=expose_all, tool_filter=tool_filter)
+        open_documents=open_documents, tool_filter=tool_filter)
 
 
 def names_of(handler):
@@ -175,37 +177,56 @@ def test_watcher_notifies_only_when_the_set_changes():
     assert seen == [frozenset({"writer", "calc"}), frozenset({"calc"})]
 
 
-def test_all_endpoint_ignores_which_window_is_active():
+def test_open_documents_ignores_which_window_is_active():
     writer, calc = FakeDoc("writer", "w"), FakeDoc("calc", "c")
     watcher = ActiveDocumentWatcher(DocSvc(active=calc, docs=[writer, calc]))
     watcher.refresh()
-    names = names_of(make_handler(watcher, expose_all=True))
+    names = names_of(make_handler(watcher, open_documents=True))
     assert {"writer_only", "calc_sheet", "doc_list_open", "multi"} <= names
 
 
-def test_all_endpoint_only_advertises_open_document_types():
+def test_open_documents_only_advertises_open_document_types():
     writer = FakeDoc("writer", "w")
     watcher = ActiveDocumentWatcher(DocSvc(active=writer, docs=[writer]))
     watcher.refresh()
-    names = names_of(make_handler(watcher, expose_all=True))
+    names = names_of(make_handler(watcher, open_documents=True))
     assert "writer_only" in names
     assert "calc_sheet" not in names
 
 
-def test_all_endpoint_falls_back_to_every_tool_with_nothing_open():
+def test_nothing_open_advertises_only_doc_independent_tools():
     watcher = ActiveDocumentWatcher(DocSvc(active=None, docs=[]))
     watcher.refresh()
-    names = names_of(make_handler(watcher, expose_all=True))
-    assert {"writer_only", "calc_sheet", "doc_list_open"} <= names
+    names = names_of(make_handler(watcher, open_documents=True))
+    assert names == {"doc_list_open"}
+    assert "writer_only" not in names and "calc_sheet" not in names
 
 
-def test_custom_filter_still_narrows_the_all_endpoint():
+def test_custom_filter_still_narrows_the_open_documents_endpoint():
     writer, calc = FakeDoc("writer", "w"), FakeDoc("calc", "c")
     watcher = ActiveDocumentWatcher(DocSvc(active=calc, docs=[writer, calc]))
     watcher.refresh()
-    handler = make_handler(watcher, expose_all=True,
+    handler = make_handler(watcher, open_documents=True,
                            tool_filter={"writer_only"})
     assert names_of(handler) == {"writer_only"}
+
+
+def test_wildcards_in_tool_lines_narrow_the_endpoint():
+    writer, calc = FakeDoc("writer", "w"), FakeDoc("calc", "c")
+    watcher = ActiveDocumentWatcher(DocSvc(active=calc, docs=[writer, calc]))
+    watcher.refresh()
+    handler = make_handler(watcher, open_documents=True,
+                           tool_filter={"calc_*", "doc_list_open"})
+    assert names_of(handler) == {"calc_sheet", "doc_list_open"}
+    assert handler._allows("calc_sheet")
+    assert not handler._allows("writer_only")
+
+
+def test_parse_tool_lines_and_checkbox_values():
+    assert parse_tool_lines("calc_*  # family\n# comment\ndoc_list_open") \
+        == {"calc_*", "doc_list_open"}
+    assert _flag(True) and _flag(" true ") and _flag("1")
+    assert not _flag(False) and not _flag("") and not _flag("0")
 
 
 def test_default_endpoint_keeps_active_document_filtering():
@@ -227,20 +248,24 @@ def test_multi_type_schema_keeps_all_blocks_only_when_needed():
         return next(s for s in schemas if s["name"] == "multi")[
             "inputSchema"]["properties"]
 
-    both = props_for(reg.get_mcp_schemas_for_doc_types({"writer", "calc"}))
+    both = props_for(reg.get_mcp_schemas_for_types({"writer", "calc"}))
     assert "writer" in both and "calc" in both
 
-    one = props_for(reg.get_mcp_schemas_for_doc_types({"calc"}))
+    one = props_for(reg.get_mcp_schemas_for_types({"calc"}))
     assert "calc" in one
     assert "writer" not in one
 
+    # No document open: only tools that need no document, never all tools.
+    assert [s["name"] for s in reg.get_mcp_schemas_for_types(set())] == [
+        "doc_list_open"]
 
-def test_all_endpoint_instructions_explain_document_targeting():
+
+def test_open_documents_instructions_explain_document_targeting():
     watcher = ActiveDocumentWatcher(DocSvc(active=None, docs=[]))
     watcher.refresh()
-    result = make_handler(watcher, expose_all=True)._mcp_initialize({})
+    result = make_handler(watcher, open_documents=True)._mcp_initialize({})
     instructions = result["instructions"]
     assert "_document" in instructions
-    assert "currently open" in instructions
+    assert "every type of document open" in instructions
     assert "incompatible_doc_type" in instructions
     assert "THE TOOL LIST DEPENDS" not in instructions

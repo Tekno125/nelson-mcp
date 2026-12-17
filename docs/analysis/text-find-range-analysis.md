@@ -293,3 +293,5 @@ Yang paling perlu diverifikasi sekarang bukan lagi implementasi dasar `text_find
 **Validasi:** `python -m pytest -q` lulus (534 tes). Smoke terisolasi lulus untuk empat kasus baru serta pemeriksaan range yang ada (paragraf, tabel, merge, equation, dan tracked deletion). Instance Writer pengguna tidak di-deploy atau diubah; fixture uji langsung dikosongkan kembali.
 
 Pemeriksaan tambahan yang belum menjadi acceptance test: replacement lintas beberapa XText/sel yang berbeda dalam satu replace-all, nested table pada dokumen yang hanya berisi tabel, serta semua kasus boundary dan object pada daftar di atas.
+
+Sel merge yang mencakup sel kosong kini termasuk acceptance test: `check_cell_range_offsets_edge_cases` meng-merge `A1:B1` dengan `B1` kosong dan membandingkan offset `text_find` terhadap cursor UNO. Span sel dipetakan dari teks yang benar-benar dibaca cursor tubuh (termasuk paragraf kosong untuk posisi yang dicakup merge); bila tidak bisa dipetakan, tabel dipertahankan utuh seperti sebelumnya.

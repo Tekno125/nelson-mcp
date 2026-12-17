@@ -52,6 +52,27 @@ PRESETS = {
 }
 
 
+def parse_tool_lines(tools_text):
+    """Tool names (or family patterns) from an endpoint's textarea.
+
+    One per line; '#' starts a comment, and only the first word counts, so
+    a preset line such as '# table_*  (table tools)' works once uncommented.
+    """
+    names = set()
+    for line in (tools_text or "").splitlines():
+        words = line.split("#", 1)[0].split()
+        if words:
+            names.add(words[0])
+    return names
+
+
+def _flag(value):
+    """A checkbox value, as stored (bool) or typed by hand ('true')."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return bool(value)
+
+
 def on_tool_reference():
     """Open the tool reference page in the browser."""
     import webbrowser
@@ -110,8 +131,9 @@ class MCPModule(ModuleBase):
 
         self._services = services
         self._protocol = None
-        self._all_protocol = None
         self._routes_registered = False
+        self._custom_routes = []
+        self._open_documents_endpoints = False
         # Replaces the 2-second poller: kept up to date by document events
         # on the main thread, read by /health without UNO (#2625, #24).
         self._active_doc = ActiveDocumentWatcher(
@@ -126,15 +148,24 @@ class MCPModule(ModuleBase):
             services.events.subscribe("config:changed", self._on_config_changed)
 
     def _on_config_changed(self, **data):
-        key = data.get("key", "")
-        if not key.startswith("mcp."):
+        # One setting (key=) or a batch from the Options dialog (changes=).
+        keys = {data.get("key") or ""}
+        keys.update(c.get("key", "") for c in data.get("changes") or ())
+        keys = {k for k in keys if k.startswith("mcp.")}
+        if not keys:
             return
+        key = "mcp.custom_endpoints" if "mcp.custom_endpoints" in keys \
+            else next(iter(keys))
         cfg = self._services.config.proxy_for(self.name)
         enabled = cfg.get("enabled")
         if enabled and not self._routes_registered:
             self._register_routes(self._services)
         elif not enabled and self._routes_registered:
             self._unregister_routes(self._services)
+        elif key == "mcp.custom_endpoints" and self._routes_registered:
+            # Apply an edited list now, not at the next restart.
+            self._unregister_custom_endpoints(self._services)
+            self._register_custom_endpoints(self._services)
 
     def _register_routes(self, services):
         from plugin.modules.mcp.protocol import MCPProtocolHandler
@@ -147,14 +178,6 @@ class MCPModule(ModuleBase):
         routes.add("POST", "/mcp", p.handle_mcp_post, raw=True)
         routes.add("GET", "/mcp", p.handle_mcp_sse, raw=True)
         routes.add("DELETE", "/mcp", p.handle_mcp_delete, raw=True)
-
-        # /mcp/all — tools for every document type currently open, not just
-        # the active one. Still respects tool execution's per-document gate.
-        all_p = MCPProtocolHandler(services, expose_all=True)
-        self._all_protocol = all_p
-        routes.add("POST", "/mcp/all", all_p.handle_mcp_post, raw=True)
-        routes.add("GET", "/mcp/all", all_p.handle_mcp_sse, raw=True)
-        routes.add("DELETE", "/mcp/all", all_p.handle_mcp_delete, raw=True)
 
         # Legacy SSE transport (raw — streaming)
         routes.add("POST", "/sse", p.handle_sse_post, raw=True)
@@ -189,6 +212,7 @@ class MCPModule(ModuleBase):
             return
 
         routes = services.http_routes
+        self._open_documents_endpoints = False
 
         for ep in endpoints:
             name = ep.get("name", "")
@@ -198,34 +222,36 @@ class MCPModule(ModuleBase):
             if not ep.get("enabled", True):
                 continue
 
-            # Parse tool filter from textarea (one per line, # comments)
-            tools_text = ep.get("tools", "")
-            tool_filter = set()
-            for line in tools_text.strip().split("\n"):
-                line = line.strip()
-                if line and not line.startswith("#"):
-                    tool_filter.add(line)
+            tool_filter = parse_tool_lines(ep.get("tools", ""))
+            if not tool_filter:
+                continue  # skip endpoints with no tools defined
 
-            raw_all = ep.get("expose_all", False)
-            expose_all = (raw_all.strip().lower() in ("true", "1", "yes", "on")
-                          if isinstance(raw_all, str) else bool(raw_all))
-            if not tool_filter and not expose_all:
-                continue  # skip endpoints with no tools and no all flag
+            # Old configs used "expose_all"; read it as an alias so an
+            # endpoint does not silently disappear after the upgrade.
+            open_documents = _flag(
+                ep.get("open_documents", ep.get("expose_all", False)))
+            self._open_documents_endpoints |= open_documents
 
             # Create a filtered protocol handler
             from plugin.modules.mcp.protocol import MCPProtocolHandler
             handler = MCPProtocolHandler(services,
                                          tool_filter=tool_filter,
-                                         expose_all=expose_all)
+                                         open_documents=open_documents)
 
             routes.add("POST", path, handler.handle_mcp_post, raw=True)
             routes.add("GET", path, handler.handle_mcp_sse, raw=True)
             routes.add("DELETE", path, handler.handle_mcp_delete, raw=True)
             self._custom_routes.append(path)
-            log.info("Custom MCP endpoint: %s (%s, %s tools, expose_all=%s)",
-                     path, name,
-                     len(tool_filter) if tool_filter else "all",
-                     expose_all)
+            log.info("Custom MCP endpoint: %s (%s, %d tool lines%s)",
+                     path, name, len(tool_filter),
+                     ", every open document type" if open_documents else "")
+
+    def _unregister_custom_endpoints(self, services):
+        routes = services.http_routes
+        for path in self._custom_routes:
+            for method in ("POST", "GET", "DELETE"):
+                routes.remove(method, path)
+        self._custom_routes = []
 
     def start(self, services):
         """Main thread: listen to document events for the active document."""
@@ -241,7 +267,10 @@ class MCPModule(ModuleBase):
         self._notify_tools_changed("Active doc type -> %s" % doc_type)
 
     def _on_open_types_change(self, doc_types):
-        """The set of open document types changed: /mcp/all's tool list did too."""
+        """A document of another type was opened or closed: endpoints that
+        list every open type have a new tool list."""
+        if not self._open_documents_endpoints:
+            return
         self._notify_tools_changed(
             "Open doc types -> %s" % sorted(doc_types))
 
@@ -257,20 +286,13 @@ class MCPModule(ModuleBase):
         routes = services.http_routes
         for method, path in [
             ("POST", "/mcp"), ("GET", "/mcp"), ("DELETE", "/mcp"),
-            ("POST", "/mcp/all"), ("GET", "/mcp/all"),
-            ("DELETE", "/mcp/all"),
             ("POST", "/sse"), ("POST", "/messages"), ("GET", "/sse"),
             ("GET", "/health"), ("GET", "/api/tools"),
         ]:
             routes.remove(method, path)
-        # Unregister custom endpoints
-        for path in getattr(self, "_custom_routes", []):
-            for method in ("POST", "GET", "DELETE"):
-                routes.remove(method, path)
-        self._custom_routes = []
+        self._unregister_custom_endpoints(services)
         self._routes_registered = False
         self._protocol = None
-        self._all_protocol = None
         log.info("MCP routes unregistered")
 
     def shutdown(self):

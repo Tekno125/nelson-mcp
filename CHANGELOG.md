@@ -8,14 +8,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **`/mcp/all` endpoint.** Advertises tools for every document type currently
-  open in LibreOffice, instead of only the active document's type. With no
-  document open it advertises all tools so `doc_open`/`doc_create` remain
-  discoverable. Custom endpoints can get the same behaviour with a new
-  `expose_all` option. Registering the route does not by itself enlarge a
-  client's context: tools are only sent to a client that connects there.
+- **Custom endpoints can list every open document type** with the
+  *Every open document type* checkbox (`open_documents`). The endpoint's tool
+  lines still narrow it, and with nothing open it advertises only tools that
+  need no document — never every tool. This replaces the fork's separate
+  `/mcp/all` route. Old configs using `expose_all` are still read.
+  Implemented from upstream `quazardous/nelson-mcp` (`02fae7f`), which credits
+  this fork for the idea.
+- **Tool lines accept comments and wildcards** such as `table_*`, from the
+  same upstream change.
+
+### Changed
+
+- `/mcp/all` is removed; use a custom endpoint with `open_documents: true`.
 
 ### Fixed
+
+- **Editing custom endpoints in Options now applies immediately**, without a
+  restart. The MCP module reads both the single-key (`key=`) and batch
+  (`changes=`) shapes of `config:changed`, so toggling MCP in Options works as
+  well (upstream `02fae7f`).
+- **Merged cells covering empty cells shifted document-wide offsets.** Cell
+  spans are now mapped against the string the body cursor actually reads,
+  which includes an empty paragraph for each place a merged cell covers;
+  tables that cannot be mapped keep the old whole-table behaviour. Technique
+  from upstream `a3177e4`.
 
 - **`text_find` matches inside table cells were not usable as ranges.**
   Their offsets were measured from the cell's own text while the range

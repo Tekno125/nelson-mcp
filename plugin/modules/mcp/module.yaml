@@ -61,12 +61,12 @@ config:
         label: Enabled
         widget: checkbox
         default: true
-      expose_all:
+      open_documents:
         type: boolean
-        label: Expose all open document types
+        label: Every open document type
         widget: checkbox
         default: false
-        helper: "Advertise tools for every document type currently open, instead of only the active one. Leave 'Tools' empty to expose them all."
+        helper: "List the tools for every type of document open (Writer and Calc together), not only the one in front. Calls take _document to target one."
       tools:
         type: string
         label: Tools (one per line)

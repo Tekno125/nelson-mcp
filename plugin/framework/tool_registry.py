@@ -188,9 +188,11 @@ class ToolRegistry:
         """Return tools compatible with any type in *doc_types*.
 
         Unlike :meth:`tools_for_doc_type`, ``None`` or an empty collection
-        means *no* type filter: every tool is returned. This is what the
-        /mcp/all endpoint uses as a fallback when no document is open, and
-        what the tool reference page uses to list everything.
+        means *no* type filter: every tool is returned. This is what the tool
+        reference page (``GET /api/tools``) uses to list everything. MCP
+        endpoints do not use this fallback: an endpoint listing every open
+        document type uses get_mcp_schemas_for_types(), which returns only
+        tools that need no document when nothing is open.
         """
         wanted = set(doc_types) if doc_types else None
         for tool in self._tools.values():
@@ -222,6 +224,24 @@ class ToolRegistry:
             else None
         return [to_mcp_schema(t, single)
                 for t in self.tools_for_doc_types(wanted)]
+
+    def get_mcp_schemas_for_types(self, doc_types):
+        """Schemas for the tools of any type in *doc_types*.
+
+        With one type this is get_mcp_schemas(); with several, a tool's
+        per-type option blocks are all kept, since more than one applies.
+        With none, the tools that need no document — never every tool.
+        """
+        doc_types = set(doc_types or ())
+        if len(doc_types) <= 1:
+            return self.get_mcp_schemas(next(iter(doc_types), None))
+        seen, schemas = set(), []
+        for doc_type in sorted(doc_types):
+            for tool in self.tools_for_doc_type(doc_type):
+                if tool.name not in seen:
+                    seen.add(tool.name)
+                    schemas.append(to_mcp_schema(tool, None))
+        return schemas
 
     # ── Execution ─────────────────────────────────────────────────────
 

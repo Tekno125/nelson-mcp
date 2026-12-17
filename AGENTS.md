@@ -95,13 +95,18 @@ such a match also carries `in_table`/`table`/`cell` plus cell-relative
 char-format tools resolve the same offsets into the exact cell. The mapping
 lives in `plugin/modules/writer/ops.py` (`body_offset`, `body_offsets`,
 `position_at`): a body cursor cannot `gotoRange()` into a cell, so the offset
-is measured arithmetically from the table start, the cell counts in Writer's
-cell order and the local offset. Cell counts use the paragraph-break width
-measured from the document (`_break_width`): a cursor reports `\r\n` on some
-LibreOffice builds and `\n` on others, so the old hardcoded 2 drifted on CI.
-Tables nested in a cell are described recursively in each cell span. Smoke
-checks `cell range offsets` and `cell range offsets edge cases` verify this
-against a UNO-measured cursor offset, not `getString().find()`.
+is measured from the table start, the mapped cell and the local offset. Cell
+spans are mapped against the string the body cursor actually reads across the
+table (`_cell_spans` with `run_text`), not only counted from `getCellNames()`:
+a merged cell leaves an empty paragraph in the body cursor for every position
+it covers, so counting names alone drifts. When a table cannot be mapped, its
+spans are marked `mapped=False` and callers keep the table whole, as before.
+The paragraph-break width is still measured from the document (`_break_width`):
+a cursor reports `\r\n` on some LibreOffice builds and `\n` on others, so the
+old hardcoded 2 drifted on CI. Tables nested in a cell are described
+recursively in each cell span. Smoke checks `cell range offsets` and `cell
+range offsets edge cases` verify this against a UNO-measured cursor offset,
+not `getString().find()`; the edge case includes a merge over an empty cell.
 For table-only documents, `body_offsets()` includes the trailing table's cell
 spans and `DocumentService.get_document_length()` uses that document-wide
 length. `text_apply_range(target="range")` accepts optional `expect`; when
@@ -385,20 +390,30 @@ A preset only curates `tools/list` — it is not a read-only/security boundary,
 so dual-mode tools with `action="get"` were deliberately kept out of
 `writer-read` (the same tool could also apply edits).
 
-`/mcp/all` is a built-in route (enabled with `/mcp`) that advertises tools for
-the **union of the types of all open documents**, not just the active one;
-with none open it advertises every tool. `ActiveDocumentWatcher.refresh()`
-(main thread) computes `open_doc_types` from `desktop.getComponents()`, and a
-change fires the same `notifications/tools/list_changed` as an active-type
-switch. `MCPProtocolHandler(expose_all=True)` uses `get_mcp_schemas_for_doc_types()`;
-`tools_for_doc_types(None)` means *no* type filter, unlike the older
-`tools_for_doc_type(None)` which returns only universal tools. Custom endpoints
-get the same behaviour via `expose_all: true` (checkbox in `module.yaml`).
+A custom endpoint with `open_documents: true` (checkbox in `module.yaml`,
+ported from upstream `02fae7f`) advertises tools for the **union of the types
+of all open documents**, not just the active one. Its tool lines still narrow
+that union (`_allows()` accepts wildcards such as `table_*`), and with nothing
+open it advertises only tools that need no document — **never every tool**.
+`MCPProtocolHandler(open_documents=True)` uses
+`get_mcp_schemas_for_types()`; the old fork's `/mcp/all` built-in route and
+`expose_all` option are gone (`expose_all` is still read as a legacy alias in
+saved configs). `ActiveDocumentWatcher.refresh()` (main thread) computes
+`open_doc_types` from `desktop.getComponents()`; a change fires the same
+`notifications/tools/list_changed` as an active-type switch, but only when an
+endpoint uses `open_documents`. Note `tools_for_doc_types(None)` still means
+*no* type filter — that is used by `GET /api/tools`, which deliberately lists
+every tool — while the endpoint path above never passes an empty set through
+it. `tools_for_doc_type(None)` returns only universal tools.
 Execution is still gated by the **target** document's type (`_document`, else
 active), so a visible tool for another open type returns `incompatible_doc_type`
-when called without `_document` — the all-endpoint `initialize` instructions
-say so. `GET /api/tools` now also lists every tool instead of universal-only.
-Tests: `tests/test_mcp_all_endpoint.py`; smoke check `/mcp/all endpoint`.
+when called without `_document` — the `initialize` instructions say so.
+Config changes from the Options dialog reach the module in both shapes:
+`ConfigService.set()` emits `key=`, `set_batch()` emits `changes=[...]`; the
+MCP module handles both and re-registers custom endpoints when
+`mcp.custom_endpoints` changes, so edits apply without a restart.
+Tests: `tests/test_mcp_all_endpoint.py`, `tests/test_mcp_config_live.py`;
+smoke check `open documents endpoint`.
 
 ## Verifying a change
 
