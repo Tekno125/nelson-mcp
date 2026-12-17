@@ -296,7 +296,8 @@ def _cell_spans(table, start, end=None, width=2, run_text=None):
         except Exception:
             continue
         if run_text is None:
-            nested, count = _cell_layout(cell, offset, width)
+            cell_start = offset
+            nested, count = _cell_layout(cell, cell_start, width)
         else:
             own = _measure_all(cell)
             while not run_text.startswith(own, pos) \
@@ -304,13 +305,17 @@ def _cell_spans(table, start, end=None, width=2, run_text=None):
                 pos += 1
             if not run_text.startswith(own, pos):
                 raise ValueError("cell %s not where expected" % name)
+            # pos is the index in the body cursor's text. The line ends
+            # skipped above are real characters there, so the cell's
+            # document offset follows pos, not a running sum of cell sizes.
+            cell_start = start + pos
             count = len(own)
-            nested, _ = _cell_layout(cell, offset, width)
+            nested, _ = _cell_layout(cell, cell_start, width)
             pos += count
         spans.append({"name": name, "cell": cell, "table": table,
-                      "start": offset, "end": offset + count - 1,
+                      "start": cell_start, "end": cell_start + count - 1,
                       "width": width, "nested": nested})
-        offset += count
+        offset = cell_start + count
     if spans and end is not None:
         spans[-1]["end"] = max(spans[-1]["start"], end)
     return spans

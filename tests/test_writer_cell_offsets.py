@@ -191,6 +191,17 @@ def test_merged_cell_empty_paragraph_is_counted_from_the_body_text():
         (10, 10 + own - 1), (10 + own, 10 + own + len("charlie\r\n") - 1)]
 
 
+def test_cell_spans_keep_skipped_line_ends_in_document_offsets():
+    # A merged cell's cursor string has no trailing break, but the body
+    # cursor does. Skipping that break must advance the document offset too.
+    table = Table("Table1", [Cell("A1", ["alpha", "before"]),
+                             Cell("A2", ["charlie"])])
+    run_text = "alpha\r\nbefore\r\ncharlie\r\n"
+    spans = ops._cell_spans(table, 6, width=2, run_text=run_text)
+    assert spans[0]["start"] == 6
+    assert spans[1]["start"] == 6 + run_text.index("charlie")
+
+
 def test_unmappable_cells_fall_back_and_are_marked():
     table = Table("Table1", [Cell("A1", ["charlie"])])
     with pytest.raises(ValueError):

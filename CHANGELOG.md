@@ -31,8 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Merged cells covering empty cells shifted document-wide offsets.** Cell
   spans are now mapped against the string the body cursor actually reads,
   which includes an empty paragraph for each place a merged cell covers;
-  tables that cannot be mapped keep the old whole-table behaviour. Technique
-  from upstream `a3177e4`.
+  line ends skipped while looking up the next cell advance the document
+  offset too, and tables that cannot be mapped keep the old whole-table
+  behaviour. Technique from upstream `a3177e4`.
 
 - **`text_find` matches inside table cells were not usable as ranges.**
   Their offsets were measured from the cell's own text while the range
