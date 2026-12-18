@@ -196,38 +196,49 @@ make help                   # All targets
 
 ### Manual build + deploy on Windows (when `make` is unavailable)
 
-Run from the repo root. Build:
+Use the safe script — it enforces the rules below. Do **not** hand-roll the
+old sequence (`Stop-Process -Force`, then deleting `uno_packages\cache` and
+`extensions` wholesale): that once wiped a user's other extensions and
+settings and left LibreOffice looking freshly installed.
 
 ```powershell
-python scripts/generate_manifest.py
-python scripts/build_oxt.py --output build/nelson.oxt
+.\scripts\deploy_nelson.ps1              # dev profile (%LOCALAPPDATA%\Temp\lo_dev_profile) — safe default
+.\scripts\deploy_nelson.ps1 -DryRun      # print the plan, change nothing
+.\scripts\deploy_nelson.ps1 -Live -Yes   # live profile %APPDATA%\LibreOffice\4 (only on explicit request)
+.\scripts\deploy_nelson.ps1 -NoStart     # install only, do not launch LO
 ```
 
-Deploy. Removing the extension and wiping the cache is required — `unopkg add
--f` alone can report success while LibreOffice keeps running the old code.
-Adjust the `unopkg.exe` path if LO is installed elsewhere.
+Rules the script enforces (keep them if you ever edit it):
 
-> **Ask before deploying:** this kills LibreOffice, so any unsaved document is
-> lost. Run it only when the user explicitly asked to install/deploy in the
-> current turn, or after they confirm. Do not run it merely because another
-> session reads this file — check the active document and ask first.
+- **Never touch the live profile by default.** The live profile
+  (`%APPDATA%\LibreOffice\4\user`) is only reached with explicit `-Live`.
+  Pointing `-ProfileDir` at it without `-Live` is refused.
+- **Backup before anything**: the target profile is copied (locks skipped)
+  and the installed extension identifiers are recorded; the script aborts
+  if the backup fails.
+- **Never guess the profile**: it reads running `soffice` command lines
+  (`-env:UserInstallation=...`, absent = live profile) and aborts if a
+  different profile is running or several are.
+- **Close gently**: `CloseMainWindow()` first; force-kill only after 30s
+  and only once the backup succeeded.
+- **Remove only Nelson**: `unopkg.com remove org.extension.nelson`, then
+  delete only extracted cache dirs that contain `nelson.oxt`. Never wipe
+  the shared `extensions` folder or the whole `uno_packages\cache`.
+- **Console binary, checked exit code**: use `unopkg.com` and require
+  `add` exit 0 (`unopkg.exe` returned no exit code in one session and the
+  install silently did not happen). A stale lock at
+  `%APPDATA%\LibreOffice\4\.lock` also makes `unopkg` refuse to start.
+- **No `NELSON_SET_CONFIG` for permanent settings**: it is cleared for the
+  launch the script starts; permanent values belong in Options.
+- **Verify**: Nelson is listed afterwards and every pre-existing extension
+  identifier is still present; otherwise the script fails and points at
+  the backup (`Documents\LO-profile-backup-<timestamp>` for live).
 
-```powershell
-Get-Process -Name soffice,soffice.bin -ErrorAction SilentlyContinue |
-    Stop-Process -Force
-Start-Sleep -Seconds 3
-$conf = "$env:APPDATA\LibreOffice\4\user"
-Remove-Item "$conf\.lock","$conf\user\.lock" -Force -ErrorAction SilentlyContinue
-& "D:\Program Files\LibreOffice\program\unopkg.exe" remove org.extension.nelson
-Start-Sleep -Seconds 2
-Remove-Item "$conf\uno_packages\cache","$conf\extensions" -Recurse -Force -ErrorAction SilentlyContinue
-$repo = (Get-Location).Path
-& "D:\Program Files\LibreOffice\program\unopkg.exe" add -f "$repo\build\nelson.oxt"
-Start-Process -FilePath "D:\Program Files\LibreOffice\program\soffice.exe" `
-    -ArgumentList "--norestore","--writer" -WindowStyle Normal
-Start-Sleep -Seconds 12
-Get-Content "$env:USERPROFILE\nelson.log" -Tail 10
-```
+> **Ask before deploying to the live profile:** closing LibreOffice loses
+> unsaved documents. Run it only when the user explicitly asked to
+> install/deploy in the current turn, or after they confirm. Do not run it
+> merely because another session reads this file — check the active
+> document and ask first.
 
 Verify the deployed code, not only `install-exit=0`: inside
 `uno_packages\cache\uno_packages\<id>\nelson.oxt` the extension is an
@@ -272,10 +283,14 @@ the assertion is something you have to *look* at.
 > grep -c my_new_symbol "$NEW/plugin/.../file.py"     # 0 = stale install, not a bug
 > ```
 >
-> The reliable sequence is remove, wipe the cache, then add:
+> In a **throwaway** dev profile (`/tmp/lo_dev_profile`, wbox), the reliable
+> sequence is remove, wipe the cache, then add:
 > `unopkg remove org.extension.nelson` → `rm -rf $PROFILE/user/uno_packages/cache
 > $PROFILE/user/extensions` → `unopkg add -f`. Note `ls -d` is unsorted — use
 > `ls -dt` or you will inspect an old cache directory and conclude the wrong thing.
+> Never apply that wholesale wipe to a real Windows profile — there, use
+> `scripts\deploy_nelson.ps1`, which removes only Nelson and only Nelson's
+> own cache directory.
 
 > `Address already in use` on the HTTP port at startup is **not** benign, despite
 > what this file used to say. It means the server did not bind, and the
