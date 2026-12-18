@@ -35,6 +35,18 @@ PRESETS = {
         "comment_list",
         "nav_resolve", "nav_tree",
     ],
+    # Issue #3: every Writer tool family, by wildcard, so new tools in a
+    # family are covered without editing this list. Creating this preset
+    # also sets compact=true (see on_create_preset): parameter
+    # descriptions are omitted for non-core tools (tool descriptions
+    # stay full), and tool_info is added by the protocol handler — it
+    # is deliberately not listed here.
+    "writer-compact": [
+        "doc_*", "text_*", "table_*", "nav_*", "style_*", "comment_*",
+        "change_*", "bookmark_*", "section_*", "header_footer_*",
+        "link_*", "image_*", "frame_*", "equation_*", "batch_*",
+        "summary_*",
+    ],
     "calc": [
         "doc_list_open", "doc_info", "doc_open", "doc_create",
         "doc_save", "calc_read_range", "calc_write_range",
@@ -115,6 +127,7 @@ def on_create_preset():
         "name": preset_name,
         "path": "/mcp/%s" % preset_name.replace("-", "/"),
         "tools": tools_text,
+        "compact": preset_name == "writer-compact",
     })
     cfg.set("custom_endpoints", json.dumps(items))
     msgbox(ctx, "Nelson",
@@ -231,20 +244,23 @@ class MCPModule(ModuleBase):
             open_documents = _flag(
                 ep.get("open_documents", ep.get("expose_all", False)))
             self._open_documents_endpoints |= open_documents
+            compact = _flag(ep.get("compact", False))
 
             # Create a filtered protocol handler
             from plugin.modules.mcp.protocol import MCPProtocolHandler
             handler = MCPProtocolHandler(services,
                                          tool_filter=tool_filter,
-                                         open_documents=open_documents)
+                                         open_documents=open_documents,
+                                         compact=compact)
 
             routes.add("POST", path, handler.handle_mcp_post, raw=True)
             routes.add("GET", path, handler.handle_mcp_sse, raw=True)
             routes.add("DELETE", path, handler.handle_mcp_delete, raw=True)
             self._custom_routes.append(path)
-            log.info("Custom MCP endpoint: %s (%s, %d tool lines%s)",
+            log.info("Custom MCP endpoint: %s (%s, %d tool lines%s%s)",
                      path, name, len(tool_filter),
-                     ", every open document type" if open_documents else "")
+                     ", every open document type" if open_documents else "",
+                     ", compact descriptions" if compact else "")
 
     def _unregister_custom_endpoints(self, services):
         routes = services.http_routes

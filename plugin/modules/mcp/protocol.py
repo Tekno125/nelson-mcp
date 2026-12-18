@@ -17,6 +17,8 @@ import time
 import uuid
 
 from plugin.framework.main_thread import execute_on_main_thread
+from plugin.framework.schema_convert import to_mcp_schema
+from plugin.modules.mcp.compact import INFO_TOOL, compact_schemas
 
 log = logging.getLogger("nelson.mcp.protocol")
 
@@ -140,12 +142,18 @@ def broadcast_notification(method, params=None):
 class MCPProtocolHandler:
     """MCP JSON-RPC protocol — route handlers for the HTTP server."""
 
-    def __init__(self, services, tool_filter=None, open_documents=False):
+    def __init__(self, services, tool_filter=None, open_documents=False,
+                 compact=False):
         self.services = services
         # True: list the tools of every open document's type, not only the
         # active one's. Calls still target the active document unless
         # _document names another.
         self.open_documents = bool(open_documents)
+        # True: omit parameter descriptions for non-core tools in
+        # tools/list and expose tool_info (issue #3, writer-compact).
+        # Tool descriptions, names and parameter shapes are unchanged;
+        # tool_info is hidden and uncallable on non-compact endpoints.
+        self.compact = bool(compact)
         self.tool_registry = services.tools
         # set of tool names, or None for all. Names are normalised through
         # the alias map so a custom endpoint configured with a tool's
@@ -383,17 +391,35 @@ class MCPProtocolHandler:
 
     def _tool_list_note(self):
         if self.open_documents:
-            return ("THE TOOL LIST COVERS every type of document open in "
+            note = ("THE TOOL LIST COVERS every type of document open in "
                     "LibreOffice, not only the one in front. A tool works on "
                     "the active document unless you pass _document (from "
                     "doc_list_open) to name another; a tool for another "
                     "type answers incompatible_doc_type.\n"
                     "\n")
-        return ("THE TOOL LIST DEPENDS on the type of the active document, "
-                "so a tool you need may be absent simply because the wrong "
-                "document is in front. Switching documents changes the list "
-                "and you are notified when it does.\n"
-                "\n")
+        else:
+            note = ("THE TOOL LIST DEPENDS on the type of the active "
+                    "document, so a tool you need may be absent simply "
+                    "because the wrong document is in front. Switching "
+                    "documents changes the list and you are notified when "
+                    "it does.\n"
+                    "\n")
+        if self.compact:
+            note += ("THIS ENDPOINT IS COMPACT: every tool is listed "
+                     "with its full description and is directly "
+                     "callable, but parameter descriptions are omitted "
+                     "for non-core tools to save context. The core "
+                     "tools (doc_list_open, nav_outline, text_read, "
+                     "text_find, text_insert, ...) are listed complete, "
+                     "parameter descriptions included, and need no "
+                     "lookup. _document targets another document: "
+                     "id:<doc_id>, path:<file>, or title:<frame>. "
+                     "Before using a non-core tool whose parameters you "
+                     "are unsure about, call tool_info with its name to "
+                     "read its full parameter schema; call tool_info "
+                     "without names for the grouped tree of all tools.\n"
+                     "\n")
+        return note
 
     def _mcp_initialize(self, params):
         client_version = params.get("protocolVersion", MCP_PROTOCOL_VERSION)
@@ -452,6 +478,17 @@ class MCPProtocolHandler:
             schemas = self.tool_registry.get_mcp_schemas(doc_type)
         if self.tool_filter:
             schemas = [s for s in schemas if self._allows(s["name"])]
+        # tool_info exists only on compact endpoints: strip it from
+        # every listing, then on a compact endpoint re-add it (always
+        # with its full description, even if the endpoint's tool lines
+        # did not list it) after compacting the rest.
+        schemas = [s for s in schemas if s["name"] != INFO_TOOL]
+        if self.compact:
+            schemas = compact_schemas(schemas)
+            info_tool = self.tool_registry.get(INFO_TOOL)
+            if info_tool is not None:
+                schemas.append(to_mcp_schema(
+                    info_tool, None if self.open_documents else doc_type))
         return {"tools": schemas}
 
     def _mcp_resources_list(self, params):
@@ -469,7 +506,15 @@ class MCPProtocolHandler:
         # current one so aliases work on filtered endpoints too.
         resolve = getattr(self.tool_registry, "resolve_alias", None)
         canonical = (resolve(tool_name) if resolve else None) or tool_name
-        if not self._allows(canonical):
+        if canonical == INFO_TOOL:
+            # Compact-only meta tool: always allowed there (it is the
+            # way in to full descriptions), never callable elsewhere,
+            # even on the unfiltered main endpoint.
+            if not self.compact:
+                raise ValueError(
+                    "Tool 'tool_info' is only available on compact "
+                    "endpoints")
+        elif not self._allows(canonical):
             raise ValueError(
                 "Tool '%s' not available on this endpoint" % tool_name)
 

@@ -78,6 +78,7 @@ _GROUP_BY_PREFIX = {
     "draw": "draw",
     "batch": "system",
     "job": "system",
+    "tool": "system",     # tool_info (compact-endpoint meta tool)
 }
 
 #: Every group a tool may belong to.

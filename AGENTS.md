@@ -408,6 +408,36 @@ it. `tools_for_doc_type(None)` returns only universal tools.
 Execution is still gated by the **target** document's type (`_document`, else
 active), so a visible tool for another open type returns `incompatible_doc_type`
 when called without `_document` — the `initialize` instructions say so.
+
+A custom endpoint with `compact: true` (issue #3; the `writer-compact`
+preset sets it, and unlike the other presets it lists tool **families by
+wildcard** so new Writer tools are covered automatically) advertises the
+same tools with their **full original descriptions**, but for non-core
+tools every `description` key inside `inputSchema` is omitted in
+`tools/list` (`plugin/modules/mcp/compact.py`, applied in
+`MCPProtocolHandler._mcp_tools_list`): parameter names, types, `required`
+and `enum` survive, only the per-parameter prose goes — that prose, not
+the tool descriptions, is most of a tool list's weight. The registered
+schemas are never modified, so every other endpoint and `/api/tools`
+stay full. The starter pack (`STARTER_PACK`: the `doc_*` entry tools,
+`nav_outline`/`nav_tree`, `text_read`, `text_find`, `text_replace`,
+`text_insert`, `text_set`) is exempt and listed complete, parameter
+descriptions included, so core tools need no lookup. The repeated
+`_document` description is stripped like any other and explained once
+in the compact endpoint's `initialize` instructions instead. The real
+`tool_info` tool (`plugin/modules/mcp/tools/`, `is_mutation = False`,
+`doc_types = None`, `requires_doc = False`) is stripped from every
+non-compact listing and uncallable there; on a compact endpoint the
+protocol always adds it in full, even when the endpoint's tool lines
+omit it. Without `names` it returns the tool tree grouped by
+`tool_group()`; with names, the full original schemas in one call
+(aliases resolved, unknown names reported per name). Measured on the
+Writer registry: −37.6% of `tools/list` (≈9.1k tokens, `tool_info`
+included; the `doc_*` entry tools are absent without UNO, so the LO
+figure is slightly lower). An earlier revision that shortened tool
+descriptions instead measured only −14.5% and was replaced.
+Tests: `tests/test_mcp_compact_endpoint.py` (no smoke check yet — none
+was run when this landed).
 Config changes from the Options dialog reach the module in both shapes:
 `ConfigService.set()` emits `key=`, `set_batch()` emits `changes=[...]`; the
 MCP module handles both and re-registers custom endpoints when

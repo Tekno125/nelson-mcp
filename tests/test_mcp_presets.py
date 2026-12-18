@@ -27,3 +27,14 @@ def test_writer_read_stays_read_only():
 def test_presets_have_no_duplicate_tool_names():
     for preset, tools in PRESETS.items():
         assert len(tools) == len(set(tools)), preset
+
+
+def test_writer_compact_preset_covers_writer_families_by_wildcard():
+    """Issue #3: the compact preset lists families, not tool names, so a
+    new Writer tool is covered without editing the preset. tool_info is
+    deliberately absent: the protocol handler adds it on compact
+    endpoints whether it is listed or not."""
+    lines = PRESETS["writer-compact"]
+    for family in ("doc_*", "text_*", "table_*", "nav_*"):
+        assert family in lines
+    assert "tool_info" not in lines

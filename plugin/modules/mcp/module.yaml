@@ -22,6 +22,8 @@ config:
         label: "Writer Edit (25 tools)"
       - value: writer-read
         label: "Writer Read-only (16 tools)"
+      - value: writer-compact
+        label: "Writer Compact (all Writer tools, short descriptions)"
       - value: calc
         label: "Calc (20 tools)"
       - value: gallery
@@ -67,6 +69,12 @@ config:
         widget: checkbox
         default: false
         helper: "List the tools for every type of document open (Writer and Calc together), not only the one in front. Calls take _document to target one."
+      compact:
+        type: boolean
+        label: Compact descriptions
+        widget: checkbox
+        default: false
+        helper: "Omit parameter descriptions for non-core tools in the tool list (tool descriptions stay full and core tools stay complete) and add the tool_info meta tool for reading full parameter schemas. The registered schemas are unchanged."
       tools:
         type: string
         label: Tools (one per line)
