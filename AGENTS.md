@@ -400,7 +400,13 @@ Custom MCP endpoint presets live in `plugin/modules/mcp/__init__.py` (`PRESETS`)
 and are **static lists**: adding a tool never adds it to a preset. The upstream
 `writer-edit`/`writer-read` lists predate the fork tools; `table_get` was added
 to `writer-read` and the fork formatting tools are available in the main tool
-catalog, not through a dedicated preset.
+catalog, not through a dedicated preset. `writer-compact` and `all` are the
+wildcard exceptions (family patterns, and `*` respectively), so new tools
+are covered automatically; creating either preset also sets its flag
+(`compact` / `open_documents`). A custom endpoint whose tool lines parse
+to nothing is not registered at all (its routes 404) — that skip, and the
+bad-path/disabled ones, now log a warning naming the endpoint instead of
+passing silently.
 A preset only curates `tools/list` — it is not a read-only/security boundary,
 so dual-mode tools with `action="get"` were deliberately kept out of
 `writer-read` (the same tool could also apply edits).

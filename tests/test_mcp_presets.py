@@ -38,3 +38,11 @@ def test_writer_compact_preset_covers_writer_families_by_wildcard():
     for family in ("doc_*", "text_*", "table_*", "nav_*"):
         assert family in lines
     assert "tool_info" not in lines
+
+
+def test_all_preset_is_single_wildcard():
+    """The 'all' preset recreates /mcp/all: one '*' line matching every
+    tool name, so the user never lists tools by hand and new tools are
+    covered automatically. on_create_preset pairs it with
+    open_documents=true."""
+    assert PRESETS["all"] == ["*"]

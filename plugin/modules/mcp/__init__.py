@@ -47,6 +47,14 @@ PRESETS = {
         "link_*", "image_*", "frame_*", "equation_*", "batch_*",
         "summary_*",
     ],
+    # Every tool of every open document type, recreating the former
+    # built-in /mcp/all route (removed upstream). Creating this preset
+    # also sets open_documents=true (see on_create_preset); the single
+    # "*" wildcard matches every tool name, so new tools are covered
+    # automatically and the user never has to list tools by hand.
+    "all": [
+        "*",
+    ],
     "calc": [
         "doc_list_open", "doc_info", "doc_open", "doc_create",
         "doc_save", "calc_read_range", "calc_write_range",
@@ -128,6 +136,7 @@ def on_create_preset():
         "path": "/mcp/%s" % preset_name.replace("-", "/"),
         "tools": tools_text,
         "compact": preset_name == "writer-compact",
+        "open_documents": preset_name == "all",
     })
     cfg.set("custom_endpoints", json.dumps(items))
     msgbox(ctx, "Nelson",
@@ -231,13 +240,24 @@ class MCPModule(ModuleBase):
             name = ep.get("name", "")
             path = ep.get("path", "")
             if not path or not path.startswith("/mcp/"):
+                log.warning("Skipping custom MCP endpoint %r: path %r "
+                            "must start with /mcp/", name, path)
                 continue
             if not ep.get("enabled", True):
+                log.warning("Skipping custom MCP endpoint %r (%s): "
+                            "disabled", name, path)
                 continue
 
             tool_filter = parse_tool_lines(ep.get("tools", ""))
             if not tool_filter:
-                continue  # skip endpoints with no tools defined
+                # No tool lines: the endpoint is not registered at all
+                # (its routes 404). Logged, not silent, so a half-filled
+                # entry is diagnosable from nelson.log alone; a preset
+                # pre-fills the list so this needs no hand-typing.
+                log.warning("Skipping custom MCP endpoint %r (%s): no "
+                            "tool lines — not registered; use a preset "
+                            "to pre-fill the tool list", name, path)
+                continue
 
             # Old configs used "expose_all"; read it as an alias so an
             # endpoint does not silently disappear after the upgrade.

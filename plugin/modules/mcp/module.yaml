@@ -24,6 +24,8 @@ config:
         label: "Writer Read-only (16 tools)"
       - value: writer-compact
         label: "Writer Compact (all Writer tools, short descriptions)"
+      - value: all
+        label: "All Tools (every open document type)"
       - value: calc
         label: "Calc (20 tools)"
       - value: gallery
@@ -80,4 +82,4 @@ config:
         label: Tools (one per line)
         widget: textarea
         default: ""
-        helper: "Tool names, one per line. Lines starting with # are ignored. Use a preset to pre-fill."
+        helper: "Required: one tool name or family wildcard (e.g. text_*, or * for all tools) per line. Lines starting with # are ignored. An endpoint with no tool lines is not registered — use a preset to pre-fill this list."

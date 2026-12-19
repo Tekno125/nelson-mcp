@@ -1,0 +1,121 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
+"""Custom endpoint registration from stored config.
+
+An endpoint whose tool lines are empty (or whose path is not under
+/mcp/, or which is disabled) is skipped — no route is registered, so
+clients get the HTTP layer's 404. These checks pin both halves of that
+contract: valid entries register POST/GET/DELETE routes, skipped ones
+register nothing and say why in the log instead of failing silently.
+"""
+
+import json
+import logging
+from types import SimpleNamespace
+
+from plugin.framework.service_registry import ServiceRegistry
+from plugin.framework.tool_registry import ToolRegistry
+from plugin.modules.mcp import MCPModule
+
+
+class FakeRoutes:
+    def __init__(self):
+        self.added = []
+
+    def add(self, method, path, handler, raw=False):
+        self.added.append((method, path, handler))
+
+    def remove(self, method, path):
+        pass
+
+    def paths(self):
+        return {(method, path) for method, path, _ in self.added}
+
+
+class FakeConfigProxy:
+    def __init__(self, endpoints_json):
+        self._value = endpoints_json
+
+    def get(self, key, default=None):
+        if key == "custom_endpoints":
+            return self._value
+        return default
+
+
+class FakeServices:
+    def __init__(self, endpoints, routes):
+        self.config = SimpleNamespace(
+            proxy_for=lambda name: FakeConfigProxy(json.dumps(endpoints)))
+        self.http_routes = routes
+        self.tools = ToolRegistry(ServiceRegistry())
+
+    def get(self, name):
+        return None
+
+
+def register(endpoints):
+    routes = FakeRoutes()
+    module = SimpleNamespace(name="mcp", _custom_routes=[],
+                             _open_documents_endpoints=False)
+    MCPModule._register_custom_endpoints(
+        module, FakeServices(endpoints, routes))
+    return module, routes
+
+
+ALL_ENTRY = {
+    "name": "all", "path": "/mcp/all", "enabled": True,
+    "open_documents": True, "tools": "*",
+}
+
+
+def test_all_preset_entry_registers_open_documents_handler():
+    module, routes = register([ALL_ENTRY])
+    assert routes.paths() == {
+        ("POST", "/mcp/all"), ("GET", "/mcp/all"), ("DELETE", "/mcp/all")}
+    # routes.add receives bound methods; __self__ is the handler.
+    handler = routes.added[0][2].__self__
+    assert handler.open_documents
+    assert handler._allows("text_read")
+    assert handler._allows("calc_sheet")
+    assert module._open_documents_endpoints
+
+
+def test_empty_tools_endpoint_is_skipped_with_warning(caplog):
+    entry = {
+        "name": "compact", "path": "/mcp/writer/compact",
+        "enabled": True, "compact": True, "tools": "",
+    }
+    with caplog.at_level(logging.WARNING, logger="nelson.mcp"):
+        _, routes = register([entry])
+    assert routes.added == []
+    assert "no tool lines" in caplog.text
+    assert "/mcp/writer/compact" in caplog.text
+
+
+def test_bad_path_and_disabled_are_skipped_with_warnings(caplog):
+    entries = [
+        {"name": "bad", "path": "/writer", "enabled": True,
+         "tools": "*"},
+        {"name": "off", "path": "/mcp/off", "enabled": False,
+         "tools": "text_*"},
+    ]
+    with caplog.at_level(logging.WARNING, logger="nelson.mcp"):
+        _, routes = register(entries)
+    assert routes.added == []
+    assert "must start with /mcp/" in caplog.text
+    assert "disabled" in caplog.text
+
+
+def test_mixed_config_registers_only_valid_entries(caplog):
+    entries = [
+        ALL_ENTRY,
+        {"name": "compact", "path": "/mcp/writer/compact",
+         "enabled": True, "compact": True, "tools": "# only a comment"},
+    ]
+    with caplog.at_level(logging.WARNING, logger="nelson.mcp"):
+        module, routes = register(entries)
+    assert routes.paths() == {
+        ("POST", "/mcp/all"), ("GET", "/mcp/all"), ("DELETE", "/mcp/all")}
+    assert module._custom_routes == ["/mcp/all"]
+    assert "no tool lines" in caplog.text
