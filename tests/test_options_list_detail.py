@@ -10,6 +10,7 @@ discarded by Cancel, exactly like the list's own Add button.
 """
 
 import json
+import logging
 import sys
 import types
 
@@ -69,7 +70,21 @@ def _ensure_uno_stubs():
 
 _STUBBED_MODULES = _ensure_uno_stubs()
 
+# options_handler attaches a FileHandler to the "nelson" logger at
+# import time and sets propagate=False (its production log routing).
+# Undo both after the import: otherwise every later caplog capture of
+# nelson.* records in this process sees nothing.
+_nelson_logger = logging.getLogger("nelson")
+_handlers_before = list(_nelson_logger.handlers)
+_propagate_before = _nelson_logger.propagate
+
 import plugin.options_handler as options_handler  # noqa: E402
+
+for _handler in list(_nelson_logger.handlers):
+    if _handler not in _handlers_before:
+        _nelson_logger.removeHandler(_handler)
+        _handler.close()
+_nelson_logger.propagate = _propagate_before
 
 for _stub_name in _STUBBED_MODULES:
     sys.modules.pop(_stub_name, None)
