@@ -12,11 +12,12 @@ register nothing and say why in the log instead of failing silently.
 
 import json
 import logging
+import pathlib
 from types import SimpleNamespace
 
 from plugin.framework.service_registry import ServiceRegistry
 from plugin.framework.tool_registry import ToolRegistry
-from plugin.modules.mcp import MCPModule
+from plugin.modules.mcp import MCPModule, _write_reset_backup
 
 
 class FakeRoutes:
@@ -107,6 +108,19 @@ def test_bad_path_and_disabled_are_skipped_with_warnings(caplog):
     assert "disabled" in caplog.text
 
 
+def test_duplicate_paths_register_only_once(caplog):
+    """Two entries with the same path are one endpoint: the second is
+    skipped with a warning instead of registering the route twice."""
+    entries = [ALL_ENTRY, dict(ALL_ENTRY, name="all-again")]
+    with caplog.at_level(logging.WARNING, logger="nelson.mcp"):
+        module, routes = register(entries)
+    assert routes.paths() == {
+        ("POST", "/mcp/all"), ("GET", "/mcp/all"), ("DELETE", "/mcp/all")}
+    assert module._custom_routes == ["/mcp/all"]
+    assert "duplicate" in caplog.text
+    assert "already registered" in caplog.text
+
+
 def test_mixed_config_registers_only_valid_entries(caplog):
     entries = [
         ALL_ENTRY,
@@ -119,3 +133,17 @@ def test_mixed_config_registers_only_valid_entries(caplog):
         ("POST", "/mcp/all"), ("GET", "/mcp/all"), ("DELETE", "/mcp/all")}
     assert module._custom_routes == ["/mcp/all"]
     assert "no tool lines" in caplog.text
+
+
+def test_write_reset_backup_saves_changed_values_as_json(tmp_path):
+    """The reset button snapshots changed values before overwriting
+    them; the file lands in the given directory with a timestamped
+    nelson-config-backup name."""
+    path = _write_reset_backup(
+        {"mcp.port": 9000, "mcp.custom_endpoints": "[]"},
+        directory=str(tmp_path))
+    saved = pathlib.Path(path)
+    assert saved.name.startswith("nelson-config-backup-")
+    assert saved.suffix == ".json"
+    assert json.loads(saved.read_text(encoding="utf-8")) == {
+        "mcp.custom_endpoints": "[]", "mcp.port": 9000}

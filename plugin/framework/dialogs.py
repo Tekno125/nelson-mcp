@@ -33,6 +33,35 @@ log = logging.getLogger("nelson.dialogs")
 
 EXTENSION_ID = "org.extension.nelson"
 
+# ── Current Options dialog (button-action dispatch context) ─────────
+# Shared here, not in options_handler: LibreOffice loads
+# options_handler.py as a top-level Python component module, while the
+# rest of Nelson imports it as plugin.options_handler — two module
+# instances, each with its own globals. State stored in this module is
+# loaded exactly once via the plugin.* namespace from both sides, so
+# a button action dispatched by the handler is visible to the action
+# function it invokes. Main-thread only (VCL event dispatch).
+_CURRENT_DIALOG = {"handler": None, "window": None}
+
+
+def current_dialog():
+    """(handler, window) of the Options dialog dispatching a button
+    action right now, or (None, None) outside button dispatch."""
+    return _CURRENT_DIALOG["handler"], _CURRENT_DIALOG["window"]
+
+
+def set_current_dialog(handler, window):
+    """Publish the dispatching dialog; returns the previous context."""
+    previous = current_dialog()
+    _CURRENT_DIALOG["handler"] = handler
+    _CURRENT_DIALOG["window"] = window
+    return previous
+
+
+def restore_current_dialog(previous):
+    """Restore a context previously returned by set_current_dialog()."""
+    _CURRENT_DIALOG["handler"], _CURRENT_DIALOG["window"] = previous
+
 
 # ── Simple message box ──────────────────────────────────────────────
 

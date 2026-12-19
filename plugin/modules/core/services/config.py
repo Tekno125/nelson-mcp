@@ -146,6 +146,87 @@ class ConfigService(ServiceBase):
         if default is not None:
             self._registry_write(key, default)
 
+    # ── Reset all keys to defaults ────────────────────────────────────
+
+    def _resettable(self, key):
+        """True when *key* holds a user setting (not a button/status)."""
+        schema = self._manifest.get(key) or {}
+        return schema.get("widget") not in ("button", "check")
+
+    def pending_reset(self):
+        """Snapshot ``{key: current_value}`` for keys off their default.
+
+        Pure read: keys already at their default (including never
+        written ones, which read back as the default) are excluded, so
+        the snapshot is exactly what a reset would change — suitable
+        as a dated backup of the values about to be overwritten.
+        """
+        snapshot = {}
+        for key, default in self._defaults.items():
+            if not self._resettable(key):
+                continue
+            current = self.get(key)
+            if current != default:
+                snapshot[key] = current
+        return snapshot
+
+    def reset_defaults(self):
+        """Write every changed Nelson key back to its manifest default.
+
+        All writes go through the LO configuration registry update
+        access (the same path the Options dialog uses); no profile
+        file is edited directly. Keys whose default is ``None`` have
+        their stored value removed instead. Returns the snapshot of
+        changed keys (``pending_reset()`` before applying), or ``{}``
+        when nothing was off-default.
+        """
+        snapshot = self.pending_reset()
+        if not snapshot:
+            return {}
+        writes, removals = {}, []
+        for key in snapshot:
+            if self._defaults.get(key) is None:
+                removals.append(key)
+            else:
+                writes[key] = self._defaults[key]
+        for key in removals:
+            self._registry_remove(key)
+        if writes:
+            self.set_batch(writes, old_values=snapshot)
+        if removals:
+            # set_batch emits one batch event for the writes; removals
+            # get their own so listeners still hear about every key.
+            diffs = [{"key": key, "value": self._defaults.get(key),
+                      "old_value": snapshot[key]} for key in removals]
+            if self._events:
+                self._events.emit("config:changed", changes=diffs)
+        log.info("Reset %d config key(s) to defaults", len(snapshot))
+        return snapshot
+
+    def _registry_remove(self, key):
+        """Remove the stored value of *key* (falls back to default)."""
+        if self._store is not None:
+            self._store.pop(key, None)
+            return True
+        ctx = get_ctx()
+        if not ctx or "." not in key:
+            return False
+        try:
+            from com.sun.star.beans import PropertyValue
+            nodepath, field_name = self._registry_nodepath(key)
+            provider = ctx.ServiceManager.createInstanceWithContext(
+                "com.sun.star.configuration.ConfigurationProvider", ctx)
+            args = (PropertyValue("nodepath", 0, nodepath, 0),)
+            update = provider.createInstanceWithArguments(
+                "com.sun.star.configuration.ConfigurationUpdateAccess", args)
+            update.removeProperty(field_name)
+            update.commitChanges()
+            log.debug("Registry removed: %s (path=%s)", key, nodepath)
+            return True
+        except Exception:
+            log.exception("Failed to remove registry key: %s", key)
+            return False
+
     # ── Access control ────────────────────────────────────────────────
 
     def _check_read_access(self, key, caller_module):
@@ -311,6 +392,10 @@ class ConfigService(ServiceBase):
             nodepath: LO registry node path
             fields: list of (field_name, full_key, value) tuples
         """
+        if self._store is not None:
+            for _field_name, full_key, value in fields:
+                self._store[full_key] = value
+            return
         ctx = get_ctx()
         if not ctx:
             return

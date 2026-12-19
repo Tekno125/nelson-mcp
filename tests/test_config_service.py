@@ -200,3 +200,83 @@ class TestModuleConfigProxy:
         proxy.set("port", 9000)
         proxy.remove("port")
         assert proxy.get("port") == 8766  # back to default
+
+
+class TestResetDefaults:
+    MANIFEST = {
+        "mcp": {"config": {
+            "port": {"type": "int", "default": 8766},
+            "custom_endpoints": {"type": "string", "default": "[]"},
+        }},
+        "core": {"config": {
+            "auto": {"type": "boolean", "default": True},
+            "status": {"widget": "check"},
+            "wipe": {"widget": "button", "action": "x:y"},
+            "nodefault": {"type": "string", "widget": "text"},
+        }},
+    }
+
+    def _svc(self, config_svc):
+        config_svc.set_manifest(self.MANIFEST)
+        return config_svc
+
+    def test_pending_reset_lists_only_changed_keys(self, config_svc):
+        svc = self._svc(config_svc)
+        svc.set("mcp.port", 9000)
+        svc.set("core.auto", True)  # already the default
+        assert svc.pending_reset() == {"mcp.port": 9000}
+
+    def test_reset_restores_defaults_and_returns_snapshot(
+            self, config_svc, store):
+        svc = self._svc(config_svc)
+        svc.set("mcp.port", 9000)
+        svc.set("mcp.custom_endpoints", '[{"name": "all"}]')
+        snapshot = svc.reset_defaults()
+        assert snapshot == {
+            "mcp.port": 9000,
+            "mcp.custom_endpoints": '[{"name": "all"}]',
+        }
+        assert svc.get("mcp.port") == 8766
+        assert svc.get("mcp.custom_endpoints") == "[]"
+        assert store["mcp.port"] == 8766
+
+    def test_reset_is_noop_when_all_default(self, config_svc, store):
+        svc = self._svc(config_svc)
+        assert svc.pending_reset() == {}
+        assert svc.reset_defaults() == {}
+        assert store == {}  # untouched keys are never written
+
+    def test_reset_skips_status_and_button_keys(self, config_svc, store):
+        svc = self._svc(config_svc)
+        store["core.status"] = "ok"
+        store["core.wipe"] = "clicked"
+        svc.set("mcp.port", 9000)
+        assert svc.pending_reset() == {"mcp.port": 9000}
+        svc.reset_defaults()
+        assert store["core.status"] == "ok"
+        assert store["core.wipe"] == "clicked"
+
+    def test_reset_removes_stored_value_without_default(
+            self, config_svc, store):
+        svc = self._svc(config_svc)
+        store["core.nodefault"] = "value"
+        assert svc.pending_reset() == {"core.nodefault": "value"}
+        svc.reset_defaults()
+        assert "core.nodefault" not in store
+        assert svc.get("core.nodefault") is None
+
+    def test_reset_emits_one_batch_event(self, config_svc):
+        svc = self._svc(config_svc)
+        svc.set("mcp.port", 9000)
+        svc.set("core.auto", False)
+        bus = EventBus()
+        svc.set_events(bus)
+        events = []
+        bus.subscribe("config:changed", lambda **kw: events.append(kw))
+        svc.reset_defaults()
+        assert len(events) == 1
+        changes = {c["key"]: c for c in events[0]["changes"]}
+        assert set(changes) == {"mcp.port", "core.auto"}
+        assert changes["mcp.port"]["value"] == 8766
+        assert changes["mcp.port"]["old_value"] == 9000
+        assert changes["core.auto"]["value"] is True

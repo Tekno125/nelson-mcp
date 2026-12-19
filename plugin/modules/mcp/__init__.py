@@ -12,6 +12,7 @@ Supports custom filtered endpoints for smaller LLMs.
 
 import json
 import logging
+import os
 
 from plugin.framework.module_base import ModuleBase
 
@@ -105,9 +106,17 @@ def on_tool_reference():
 
 
 def on_create_preset():
-    """Create a custom endpoint from the selected preset."""
+    """Add an endpoint for the selected preset to the pending list.
+
+    Inside the Options dialog the entry is appended to the dialog's
+    Custom MCP Endpoints list — visible and selected immediately,
+    saved only when the user clicks OK/Apply, discarded on Cancel,
+    exactly like the list's own Add button. Outside a dialog (no
+    live list_detail state) it falls back to writing the registry
+    immediately, as before.
+    """
     from plugin.main import get_services
-    from plugin.framework.dialogs import msgbox
+    from plugin.framework.dialogs import current_dialog, msgbox
     from plugin.framework.uno_context import get_ctx
 
     ctx = get_ctx()
@@ -124,25 +133,135 @@ def on_create_preset():
 
     tools_list = PRESETS[preset_name]
     tools_text = "\n".join(tools_list)
+    path = "/mcp/%s" % preset_name.replace("-", "/")
+    item = {
+        "name": preset_name,
+        "path": path,
+        "tools": tools_text,
+        # Explicit, like _ld_on_add's defaults: without it the list
+        # label (built from raw values) lacks "True" even though the
+        # editor checkbox shows the schema default, until some later
+        # save materializes the key.
+        "enabled": True,
+        "compact": preset_name == "writer-compact",
+        "open_documents": preset_name == "all",
+    }
 
+    # Dialog-local path: append and refresh first, popup afterwards.
+    # current_dialog comes from framework.dialogs (shared storage):
+    # options_handler is loaded by LO as a separate top-level module,
+    # so context stored there would be invisible here and this would
+    # silently fall back to the immediate registry write below.
+    handler, _window = current_dialog()
+    if handler is not None:
+        result = handler._ld_append_item("mcp.custom_endpoints", item)
+        if result is not None:
+            _idx, created = result
+            if created:
+                msgbox(ctx, "Nelson",
+                       "Endpoint '%s' added to the Custom MCP Endpoints "
+                       "list with %d tool line(s).\n"
+                       "Click OK or Apply in Options to save it."
+                       % (path, len(tools_list)))
+            else:
+                msgbox(ctx, "Nelson",
+                       "Endpoint '%s' is already in the Custom MCP "
+                       "Endpoints list; it has been selected." % path)
+            return
+
+    # Fallback (no dialog): persist immediately, as before.
     raw = cfg.get("custom_endpoints") or "[]"
     try:
         items = json.loads(raw) if isinstance(raw, str) else raw
     except (json.JSONDecodeError, TypeError):
         items = []
 
-    items.append({
-        "name": preset_name,
-        "path": "/mcp/%s" % preset_name.replace("-", "/"),
-        "tools": tools_text,
-        "compact": preset_name == "writer-compact",
-        "open_documents": preset_name == "all",
-    })
+    if any(isinstance(e, dict) and e.get("path") == path for e in items):
+        msgbox(ctx, "Nelson",
+               "Endpoint '%s' is already registered; nothing was added."
+               % path)
+        return
+
+    items.append(item)
     cfg.set("custom_endpoints", json.dumps(items))
     msgbox(ctx, "Nelson",
-           "Endpoint '/mcp/%s' created with %d tools.\n"
+           "Endpoint '%s' created with %d tools.\n"
            "Reopen Options to see it."
-           % (preset_name.replace("-", "/"), len(tools_list)))
+           % (path, len(tools_list)))
+
+
+def _write_reset_backup(snapshot, directory=None):
+    """Persist the changed settings about to be reset; return the path.
+
+    Only changed keys are written, to a timestamped JSON file in the
+    user home by default. Raises OSError on failure so the caller can
+    abort the reset rather than overwrite values without a backup.
+    The file can hold tokens from changed keys — treat it as secret.
+    """
+    from datetime import datetime
+
+    directory = directory or os.path.expanduser("~")
+    path = os.path.join(
+        directory,
+        "nelson-config-backup-%s.json"
+        % datetime.now().strftime("%Y%m%d-%H%M%S"))
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(snapshot, fh, indent=2, sort_keys=True, default=str)
+        fh.write("\n")
+    return path
+
+
+def on_reset_defaults():
+    """Options button: back up changed settings, then reset all to defaults.
+
+    The Yes/No confirmation is the button field's ``confirm`` text,
+    shown by the Options handler before this runs. The reset goes
+    through ConfigService (LO registry commits, like the dialog
+    itself) — never by editing profile files directly, which makes
+    LibreOffice rewrite its registry and lose other settings.
+    """
+    from plugin.main import get_services
+    from plugin.framework.dialogs import msgbox
+    from plugin.framework.uno_context import get_ctx
+
+    ctx = get_ctx()
+    services = get_services()
+    if not services:
+        return
+    cfg = services.config
+    try:
+        snapshot = cfg.pending_reset()
+    except Exception:
+        log.exception("Reset check failed")
+        msgbox(ctx, "Nelson",
+               "Could not read current settings; nothing was reset.")
+        return
+    if not snapshot:
+        msgbox(ctx, "Nelson",
+               "All Nelson settings are already at their defaults.")
+        return
+    try:
+        backup_path = _write_reset_backup(snapshot)
+    except OSError:
+        log.exception("Reset backup failed; aborting reset")
+        msgbox(ctx, "Nelson",
+               "Could not save a backup of your current settings; "
+               "nothing was reset.")
+        return
+    try:
+        changed = cfg.reset_defaults()
+    except Exception:
+        log.exception("Reset failed after backup")
+        msgbox(ctx, "Nelson",
+               "Reset failed. Your previous values are backed up at:\n%s"
+               % backup_path)
+        return
+    msgbox(ctx, "Nelson",
+           "Reset %d Nelson setting(s) to their defaults.\n"
+           "Backup of previous values: %s\n"
+           "Note: HTTP port/host changes apply after toggling the HTTP "
+           "Server or restarting LibreOffice."
+           % (len(changed), backup_path))
 
 
 class MCPModule(ModuleBase):
@@ -235,6 +354,7 @@ class MCPModule(ModuleBase):
 
         routes = services.http_routes
         self._open_documents_endpoints = False
+        registered_paths = set()
 
         for ep in endpoints:
             name = ep.get("name", "")
@@ -259,6 +379,12 @@ class MCPModule(ModuleBase):
                             "to pre-fill the tool list", name, path)
                 continue
 
+            if path in registered_paths:
+                log.warning("Skipping duplicate custom MCP endpoint "
+                            "%r (%s): path already registered",
+                            name, path)
+                continue
+
             # Old configs used "expose_all"; read it as an alias so an
             # endpoint does not silently disappear after the upgrade.
             open_documents = _flag(
@@ -277,6 +403,7 @@ class MCPModule(ModuleBase):
             routes.add("GET", path, handler.handle_mcp_sse, raw=True)
             routes.add("DELETE", path, handler.handle_mcp_delete, raw=True)
             self._custom_routes.append(path)
+            registered_paths.add(path)
             log.info("Custom MCP endpoint: %s (%s, %d tool lines%s%s)",
                      path, name, len(tool_filter),
                      ", every open document type" if open_documents else "",

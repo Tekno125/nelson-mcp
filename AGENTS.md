@@ -406,7 +406,30 @@ are covered automatically; creating either preset also sets its flag
 (`compact` / `open_documents`). A custom endpoint whose tool lines parse
 to nothing is not registered at all (its routes 404) — that skip, and the
 bad-path/disabled ones, now log a warning naming the endpoint instead of
-passing silently.
+passing silently. Creating a preset endpoint from the dialog appends it to
+that pending list (visible and selected immediately; OK/Apply saves, Cancel
+discards) instead of writing the registry right away — the immediate-write
+path remains only as a fallback when the action runs outside a dialog (both
+paths refuse duplicate paths, and registration deduplicates by path with a
+warning, so an endpoint can never be registered twice). The
+dispatch context lives in `framework.dialogs`, not `options_handler`: LO
+loads the latter as a separate top-level component module, so globals there
+are invisible to `plugin.*` importers (the first dialog-local attempt
+silently fell back to immediate writes for exactly this reason).
+
+The Mcp page button **Reset All Nelson Settings** (schema `confirm:` shown
+by `options_handler`) first snapshots every changed key to
+`~/nelson-config-backup-<timestamp>.json`, then
+`ConfigService.reset_defaults()` writes manifest defaults back through the
+LO registry update access — the dialog's own write path — with one batch
+`config:changed`. That is the safe way to factory-reset Nelson: never edit
+`registrymodifications.xcu` with external XML tools, and never combine that
+with `unopkg remove` — LO's backend then rewrites the file and other LO
+settings are lost (observed 2026-12-19: 714 registry items collapsed and the
+profile looked freshly installed; recovery was restoring the pre-edit backup
+byte-for-byte). HTTP port/host reset values apply only after toggling the
+HTTP server or restarting LO.
+
 A preset only curates `tools/list` — it is not a read-only/security boundary,
 so dual-mode tools with `action="get"` were deliberately kept out of
 `writer-read` (the same tool could also apply edits).

@@ -33,8 +33,14 @@ config:
   create_preset:
     widget: button
     label: Create Endpoint
-    helper: "Creates a custom endpoint from the selected preset. Reopen Options to see it."
+    helper: "Adds the selected preset as a new entry in the Custom MCP Endpoints list below. Click OK or Apply in Options to save it; Cancel discards it."
     action: "plugin.modules.mcp:on_create_preset"
+  reset_defaults:
+    widget: button
+    label: Reset All Nelson Settings
+    helper: "Save a backup of your changed settings, then reset every Nelson setting to its default (custom endpoints are cleared). HTTP port/host changes need an HTTP Server toggle or a LibreOffice restart."
+    confirm: "Reset ALL Nelson settings to their defaults? A backup of your current changed values is saved first."
+    action: "plugin.modules.mcp:on_reset_defaults"
   tool_reference:
     widget: button
     label: Tool Reference

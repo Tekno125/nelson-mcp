@@ -51,6 +51,18 @@ if not _nelson_logger.handlers:
 
 log.info("options_handler.py module loaded")
 
+def current_dialog():
+    """(handler, window) of the Options dialog dispatching a button
+    action right now, or (None, None) outside button dispatch.
+
+    Delegates to framework.dialogs, which holds the shared storage:
+    this file is loaded by LibreOffice as a separate top-level
+    component module, so globals kept here would be invisible to code
+    importing plugin.options_handler (and vice versa).
+    """
+    from plugin.framework import dialogs
+    return dialogs.current_dialog()
+
 # ── List-detail state and UNO listeners ──────────────────────────────
 
 
@@ -183,10 +195,13 @@ class _ButtonActionListener(unohelper.Base, XActionListener):
     up-to-date config values (e.g. a select picked by the user).
     """
 
-    def __init__(self, action_path, confirm_msg=None, flush=None):
+    def __init__(self, action_path, confirm_msg=None, flush=None,
+                 handler=None, window=None):
         self._action_path = action_path
         self._confirm_msg = confirm_msg
         self._flush = flush
+        self._handler = handler
+        self._window = window
 
     def actionPerformed(self, evt):
         try:
@@ -204,7 +219,13 @@ class _ButtonActionListener(unohelper.Base, XActionListener):
             import importlib
             mod = importlib.import_module(module_path)
             func = getattr(mod, func_name)
-            func()
+            from plugin.framework import dialogs
+            previous = dialogs.set_current_dialog(self._handler,
+                                                  self._window)
+            try:
+                func()
+            finally:
+                dialogs.restore_current_dialog(previous)
         except Exception:
             log.exception("Button action failed: %s", self._action_path)
 
@@ -519,7 +540,9 @@ class OptionsHandler(unohelper.Base, XContainerWindowEventHandler, XServiceInfo)
                     ctrl.addActionListener(
                         _ButtonActionListener(action_path,
                                               confirm_msg=schema.get("confirm"),
-                                              flush=flush))
+                                              flush=flush,
+                                              handler=self,
+                                              window=xWindow))
                 # Update helper with last-launch info for script buttons
                 if field_name.startswith("__script_") and field_name.endswith("__"):
                     self._update_script_helper(
@@ -851,6 +874,58 @@ class OptionsHandler(unohelper.Base, XContainerWindowEventHandler, XServiceInfo)
 
         state.selected_idx = idx
         self._ld_show_detail(state, idx)
+
+    def _ld_append_item(self, full_key, item):
+        """Append *item* to a list_detail's pending items and refresh it.
+
+        Used by button actions (preset creation) so the new entry shows
+        in the dialog immediately, as a dialog-local change: like Add,
+        it persists only when the user clicks OK/Apply and is discarded
+        on Cancel. An item whose path matches an existing entry
+        is selected instead of appended again — no duplicate endpoints.
+
+        Returns (index, created), or None when no state exists.
+        """
+        state = self._ld_states.get(full_key)
+        if not state:
+            log.warning("No list-detail state for %s; cannot append "
+                        "dialog-locally", full_key)
+            return None
+
+        # Save current editor contents first (we are switching away).
+        if state.selected_idx >= 0:
+            self._ld_save_current_detail(state, update_label=False)
+
+        # Path is the endpoint's identity (its route): a second entry
+        # with the same path would register the same route twice.
+        # Items without a path fall back to the name field.
+        name_field = state.name_field
+        item_path = item.get("path")
+        for idx, existing in enumerate(state.items):
+            if item_path:
+                duplicate = existing.get("path") == item_path
+            else:
+                duplicate = existing.get(name_field) == item.get(name_field)
+            if duplicate:
+                listbox = self._get_control(
+                    state.xWindow, "lst_%s" % state.field_name)
+                if listbox:
+                    listbox.selectItemPos(idx, True)
+                state.selected_idx = idx
+                self._ld_show_detail(state, idx)
+                return (idx, False)
+
+        state.items.append(item)
+        idx = len(state.items) - 1
+
+        listbox = self._get_control(state.xWindow, "lst_%s" % state.field_name)
+        if listbox:
+            listbox.addItem(self._ld_get_item_label(state, item), idx)
+            listbox.selectItemPos(idx, True)
+
+        state.selected_idx = idx
+        self._ld_show_detail(state, idx)
+        return (idx, True)
 
     def _ld_on_remove(self, state):
         """Remove the selected item."""
