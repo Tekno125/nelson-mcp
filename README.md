@@ -1,11 +1,13 @@
 # Nelson MCP
 
+<img src="extension/assets/icon.svg" alt="Nelson MCP" width="200" height="200">
+
 > [!NOTE]
 > **This is a fork.** This repository is maintained by [Tekno125](https://github.com/Tekno125) and forked from [quazardous/nelson-mcp](https://github.com/quazardous/nelson-mcp). On top of upstream, it adds local Writer tools (numbering, paragraph formatting, table borders) and related bug fixes. See [License](#license) for how the upstream and fork licenses apply.
 
 A LibreOffice extension that turns your documents into an MCP server. External AI clients connect over HTTP and get full access to document tools — reading, editing, navigating, formatting, and more.
 
-Works with any MCP-compatible client: Claude Code, OpenCode, Goose, ollmcp, etc.
+Works with any MCP-compatible client: Claude Code, OpenCode, Goose, ollmcp, Codex, Copilot, etc.
 
 ## How it works
 
@@ -35,9 +37,9 @@ Everything is set in **Tools > Options > Nelson**. For example, the HTTP page se
 
 ## Features
 
-- **161 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (113 with a Writer document, 50 with Calc). A custom endpoint with *Every open document type* lists tools for every document type currently open instead
+- **161 document tools** — read content, edit text, manage styles, insert images, handle tables, charts, conditional formatting, hyperlinks, track changes, page headers/footers, navigate headings, search, and more. The list is filtered by the active document type, so a client sees only what applies (113 with a Writer document, 50 with Calc). A custom endpoint with _Every open document type_ lists tools for every document type currently open instead
 - **Self-configuring agents** — with the config API on, an agent reads and changes Nelson's settings itself (read limits, exchange format, the name on its changes), while the settings that protect you stay reserved to Options. See [Let the agent configure Nelson](#let-the-agent-configure-nelson)
-- **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, calc, gallery) or create your own filtered endpoints, optionally with *Every open document type* (`open_documents`) to cover every open document type. Tool lines, including wildcards such as `table_*`, still narrow the list
+- **Custom MCP endpoints** — expose only the tools your agent needs. Built-in presets (minimal, writer-edit, writer-read, calc, gallery) or create your own filtered endpoints, optionally with _Every open document type_ (`open_documents`) to cover every open document type. Tool lines, including wildcards such as `table_*`, still narrow the list
 - **Writer, Calc, Draw, Impress** — tools adapt to the active document type
 - **Calc `=PROMPT()`** — call an LLM directly from a spreadsheet cell
 - **Built-in launchers** — launch Claude Code, Gemini CLI, or OpenCode directly from LibreOffice with one click. Nelson handles MCP config, prompt injection, and working directory setup automatically
@@ -81,6 +83,7 @@ Open a document in LibreOffice, then ask your AI client to read or edit it.
 ## Let the agent configure Nelson
 
 An agent doesn't have to stop and ask you to open Options. With the **config API** switched on, it reads and changes Nelson's settings itself, over the same HTTP server, and changes apply at once. For example, it can:
+
 - raise the read limit before a long document;
 - switch to HTML to rewrite a formatted one;
 - sign its tracked changes with its own name.
@@ -101,6 +104,7 @@ curl -X POST http://localhost:8766/api/config \
 Add `-H 'Authorization: Bearer <token>'` once an access token is set.
 
 The API tunes how Nelson behaves. It can't undo what protects you. These settings are **reserved to Options**, and a request that touches one is refused with `403` and changes nothing:
+
 - `http.*`: the token, the address, allowed origins, SSL, and the config API switch itself;
 - `tunnel.*` and `debug.*`;
 - `launcher.*`: the commands Nelson runs;
@@ -115,12 +119,12 @@ Whoever can talk to Nelson can read and edit every document open in
 LibreOffice, and open any file your account can read. What stands between that
 and other people:
 
-| Situation | Protection |
-|---|---|
-| **Default: local only** | The server binds to `localhost`. MCP clients on your machine need nothing. |
-| **Web pages in your browser** | Refused. A page you visit cannot call `localhost:8766`: browser origins are rejected unless you list them in **Allowed Browser Origins**. |
-| **An access token is set** | Every request must carry it — `Authorization: Bearer <token>`, or `?token=<token>` for clients that cannot set a header. The built-in launchers pass it for you. |
-| **Reachable from the network, or through a tunnel** | Nelson **refuses** to bind anywhere but `localhost`, and refuses to start a tunnel, **until a token is set**. |
+| Situation                                           | Protection                                                                                                                                                       |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Default: local only**                             | The server binds to `localhost`. MCP clients on your machine need nothing.                                                                                       |
+| **Web pages in your browser**                       | Refused. A page you visit cannot call `localhost:8766`: browser origins are rejected unless you list them in **Allowed Browser Origins**.                        |
+| **An access token is set**                          | Every request must carry it — `Authorization: Bearer <token>`, or `?token=<token>` for clients that cannot set a header. The built-in launchers pass it for you. |
+| **Reachable from the network, or through a tunnel** | Nelson **refuses** to bind anywhere but `localhost`, and refuses to start a tunnel, **until a token is set**.                                                    |
 
 Set the token in **Options > Nelson MCP > HTTP > Access Token**; it applies
 without a restart. The config API can't change it or any other protective
@@ -134,40 +138,40 @@ Before exposing Nelson through a tunnel, read the warning at the top of
 
 Around 30 modules; the main ones:
 
-| Module | Description |
-|--------|-------------|
-| `core` | Document access, config, events, formatting |
-| `doc` | Tools common to every document type — open, save, close, export, print, undo/redo, hyperlinks |
-| `writer` | Content editing, comments, styles, tables, images, headers/footers, change tracking |
-| `writer.nav` | Heading tree, bookmarks, proximity navigation |
-| `writer.index` | Full-text search with Snowball stemming |
-| `calc` | Cells, sheets, formulas, charts, conditional formatting, comments |
-| `draw` | Shapes, pages, slides, placeholders, master slides, transitions (Draw and Impress) |
-| `images` / `documents` | Image and document gallery providers (browse and reuse existing assets) |
-| `ai_images` | AI image generation and editing (Stable Diffusion, OpenAI, AI Horde) |
-| `ai` | AI text providers, behind the Calc `=PROMPT()` function |
-| `launcher` | Launch Claude Code, Gemini CLI or OpenCode from LibreOffice |
-| `panel` | Sidebar panels — MCP action log, running jobs |
-| `batch` | Multi-tool execution with variable chaining |
-| `http` | Shared HTTP server with optional SSL |
-| `mcp` | MCP JSON-RPC protocol handler |
-| `tunnel` | Tunnel manager (ngrok, Cloudflare, bore, Tailscale) |
+| Module                 | Description                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| `core`                 | Document access, config, events, formatting                                                   |
+| `doc`                  | Tools common to every document type — open, save, close, export, print, undo/redo, hyperlinks |
+| `writer`               | Content editing, comments, styles, tables, images, headers/footers, change tracking           |
+| `writer.nav`           | Heading tree, bookmarks, proximity navigation                                                 |
+| `writer.index`         | Full-text search with Snowball stemming                                                       |
+| `calc`                 | Cells, sheets, formulas, charts, conditional formatting, comments                             |
+| `draw`                 | Shapes, pages, slides, placeholders, master slides, transitions (Draw and Impress)            |
+| `images` / `documents` | Image and document gallery providers (browse and reuse existing assets)                       |
+| `ai_images`            | AI image generation and editing (Stable Diffusion, OpenAI, AI Horde)                          |
+| `ai`                   | AI text providers, behind the Calc `=PROMPT()` function                                       |
+| `launcher`             | Launch Claude Code, Gemini CLI or OpenCode from LibreOffice                                   |
+| `panel`                | Sidebar panels — MCP action log, running jobs                                                 |
+| `batch`                | Multi-tool execution with variable chaining                                                   |
+| `http`                 | Shared HTTP server with optional SSL                                                          |
+| `mcp`                  | MCP JSON-RPC protocol handler                                                                 |
+| `tunnel`               | Tunnel manager (ngrok, Cloudflare, bore, Tailscale)                                           |
 
 ## Turning off what you do not use
 
 Nelson ships a lot of tools, but a client never sees all of them, and most of
 the narrowing happens on its own. In order of how much they cut:
 
-| Lever | What it does | Where |
-|---|---|---|
-| **Document type** | The tool list follows the active document — about 113 tools for Writer, 50 for Calc, out of 161. Automatic, and clients are notified when it changes | nothing to configure |
-| **Every open document type** | On a custom endpoint, the tool list covers the union of the document types you have open (Writer + Calc, etc.). Its tool lines still narrow it; with nothing open it lists only tools that need no document | Options > Nelson MCP > MCP, endpoint checkbox |
-| **Unconfigured features hide themselves** | Gallery and AI-image tools disappear entirely until you configure a gallery or an image provider. Launchers and tunnels expose no tools at all | nothing to configure |
-| **Custom endpoints** | Expose exactly the tools you choose on their own URL, e.g. 8 tools on `/mcp/minimal`. The surest way to keep a small model on the rails | Options > Nelson MCP > MCP |
-| **Presets** | Ready-made endpoint tool lists: `minimal`, `writer-edit`, `writer-read`, `writer-compact`, `all`, `calc`, `gallery`. Static lists — new tools are not added automatically, except `writer-compact`, which lists Writer tool families by wildcard and omits non-core parameter descriptions (full schemas via `tool_info`) | Options > Nelson MCP > MCP |
-| **Feature switches** | Turn off the MCP server, the HTTP config API, or the debug API outright | Options, per module |
-| **Provider selection** | Pick which tunnel, launcher or AI provider is used | Options, per module |
-| **Startup scanning** | Stop the image and document folder indexes rescanning at startup | Options > gallery modules |
+| Lever                                     | What it does                                                                                                                                                                                                                                                                                                              | Where                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| **Document type**                         | The tool list follows the active document — about 113 tools for Writer, 50 for Calc, out of 161. Automatic, and clients are notified when it changes                                                                                                                                                                      | nothing to configure                          |
+| **Every open document type**              | On a custom endpoint, the tool list covers the union of the document types you have open (Writer + Calc, etc.). Its tool lines still narrow it; with nothing open it lists only tools that need no document                                                                                                               | Options > Nelson MCP > MCP, endpoint checkbox |
+| **Unconfigured features hide themselves** | Gallery and AI-image tools disappear entirely until you configure a gallery or an image provider. Launchers and tunnels expose no tools at all                                                                                                                                                                            | nothing to configure                          |
+| **Custom endpoints**                      | Expose exactly the tools you choose on their own URL, e.g. 8 tools on `/mcp/minimal`. The surest way to keep a small model on the rails                                                                                                                                                                                   | Options > Nelson MCP > MCP                    |
+| **Presets**                               | Ready-made endpoint tool lists: `minimal`, `writer-edit`, `writer-read`, `writer-compact`, `all`, `calc`, `gallery`. Static lists — new tools are not added automatically, except `writer-compact`, which lists Writer tool families by wildcard and omits non-core parameter descriptions (full schemas via `tool_info`) | Options > Nelson MCP > MCP                    |
+| **Feature switches**                      | Turn off the MCP server, the HTTP config API, or the debug API outright                                                                                                                                                                                                                                                   | Options, per module                           |
+| **Provider selection**                    | Pick which tunnel, launcher or AI provider is used                                                                                                                                                                                                                                                                        | Options, per module                           |
+| **Startup scanning**                      | Stop the image and document folder indexes rescanning at startup                                                                                                                                                                                                                                                          | Options > gallery modules                     |
 
 So a Calc user is already down to 48 tools without touching anything, and a
 custom endpoint takes that to whatever you like.
@@ -202,7 +206,7 @@ See [DEVEL.md](DEVEL.md) for the complete developer guide and [docs/modules.md](
 This project is developed with AI coding agents, using
 **[wbox-mcp](https://github.com/quazardous/wbox-mcp)** to make that practical.
 
-Nelson lives *inside* LibreOffice, so an agent cannot verify a change without
+Nelson lives _inside_ LibreOffice, so an agent cannot verify a change without
 actually running LibreOffice — and a headless process cannot show whether a
 logo really landed in the page header. wbox-mcp is an MCP server that hands the
 agent a sandboxed LibreOffice in a nested Wayland compositor: it can kill,
@@ -210,7 +214,7 @@ deploy and relaunch the extension, drive the UI, read the Nelson log, and take
 screenshots of the result.
 
 That closes the loop. The agent edits the code, redeploys, calls the tool
-through MCP, and *looks* at the rendered document to confirm the change —
+through MCP, and _looks_ at the rendered document to confirm the change —
 instead of assuming it worked.
 
 ## Documentation
