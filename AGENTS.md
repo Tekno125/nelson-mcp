@@ -206,6 +206,13 @@ make set-config             # List all config keys
 make help                   # All targets
 ```
 
+Without Docker/make, `python scripts/build_local.py` runs the same pipeline
+(vendor, manifest, icons, rdb, sqlite3 payload, HTML docs, assemble --check)
+and self-verifies the .oxt. It fails loudly rather than shipping stale icons
+if `icon.svg` changed without a rasterizer (magick/inkscape/rsvg-convert),
+and likewise for the checked-in `.rdb` when the IDL changed without the LO
+SDK. `--compare OTHER.oxt` diffs entry contents (except `_build_id.py`).
+
 > **AI agent note:** `make deploy` takes 60–120 seconds (kills LO, reinstalls
 > extension, restarts LO, waits for bootstrap). **Do not** pipe its output
 > (`| tail`, `| grep`) — this causes buffering freezes. Run it plain with a long
