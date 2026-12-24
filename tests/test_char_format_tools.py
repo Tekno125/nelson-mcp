@@ -147,6 +147,40 @@ def test_tool_names_and_mutation_classification():
     assert t.TextClearFormat().detects_mutation() is True
 
 
+def test_resolve_ranges_refuses_mixing_offsets_with_paragraph_targets():
+    # The schema/docstring always promised this refusal; the code used
+    # to silently ignore the paragraph target instead.
+    for spec in ({"start": 0, "end": 1, "paragraph_index": 0},
+                 {"start": 0, "end": 1, "paragraph_indices": [1]},
+                 {"start": 0, "end": 1, "locator": "paragraph:0"}):
+        with pytest.raises(s.CharFormatError, match="cannot be combined"):
+            s.resolve_ranges(None, spec)
+
+
+def test_clone_resolves_all_targets_before_applying_any(monkeypatch):
+    applied = []
+
+    def fake_resolve(_ctx, _spec):
+        return fake_resolve.results.pop(0)
+
+    fake_resolve.results = [
+        ([FakeRange({})], None),                                    # source
+        ([FakeRange({})], None),                                    # target 1
+        (None, {"status": "error", "message": "Paragraph 9999 not found.",
+                "retryable": False}),                               # target 2
+    ]
+    monkeypatch.setattr(t, "_resolve", fake_resolve)
+    monkeypatch.setattr(t, "_apply_changes",
+                        lambda rng, pairs: applied.append(rng) or [])
+    monkeypatch.setattr(s, "properties_to_copy",
+                        lambda _rng: (("CharUnderline", 1),))
+
+    result = t.TextCloneFormat().execute(
+        None, source={}, targets=[{}, {}])
+    assert result["status"] == "error"
+    assert applied == []      # nothing applied before the failure
+
+
 def test_execute_reports_bad_properties_before_touching_document():
     result = t.TextCharFormat().execute(None, properties={"bold": True})
     assert result["status"] == "error"

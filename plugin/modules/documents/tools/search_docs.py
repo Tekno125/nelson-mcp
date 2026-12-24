@@ -12,6 +12,7 @@ class SearchDocs(ToolBase):
     """Search for documents in gallery providers."""
 
     name = "docgallery_search"
+    is_mutation = False
     aliases = ["docs_gallery_search"]
     requires_service = "documents"
     description = (

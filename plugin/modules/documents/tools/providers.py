@@ -12,6 +12,7 @@ class ListDocProviders(ToolBase):
     """List all registered document gallery provider instances."""
 
     name = "docgallery_providers"
+    is_mutation = False
     aliases = ["docs_gallery_providers"]
     requires_service = "documents"
     description = (

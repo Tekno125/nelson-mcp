@@ -74,6 +74,94 @@ def test_not_a_paragraph_helper_distinguishes_paragraphs_from_tables():
     assert refused["retryable"] is False
 
 
+class _Enum:
+    def __init__(self, items):
+        self.items = list(items)
+
+    def hasMoreElements(self):
+        return bool(self.items)
+
+    def nextElement(self):
+        return self.items.pop(0)
+
+
+class _FakeText:
+    def __init__(self, elements):
+        self.elements = elements
+
+    def createEnumeration(self):
+        return _Enum(self.elements)
+
+    def createTextCursorByRange(self, _range):
+        raise AssertionError("a refused slot must not reach a cursor")
+
+
+class _FakeDoc:
+    def __init__(self, elements):
+        self.text = _FakeText(elements)
+
+    def getText(self):
+        return self.text
+
+
+def _enum_ctx(elements):
+    return SimpleNamespace(
+        doc=_FakeDoc(elements),
+        services=SimpleNamespace(
+            document=_FakeDocSvc(elements[0] if elements else None)))
+
+
+def test_delete_and_duplicate_refuse_a_table_slot_without_mutating():
+    ctx = _enum_ctx([_Para(), _Table()])
+    deleted = content.DeleteParagraph().execute(ctx, paragraph_index=1)
+    assert deleted["code"] == "not_a_paragraph"
+    assert deleted["retryable"] is False
+
+    # Duplicate spanning into the table refuses the whole call before
+    # inserting anything (the cursor fake would raise otherwise).
+    ctx = _enum_ctx([_Para(), _Table()])
+    duplicated = content.DuplicateParagraph().execute(
+        ctx, paragraph_index=0, count=2)
+    assert duplicated["code"] == "not_a_paragraph"
+    assert duplicated["retryable"] is False
+
+
+class _TreeSvc:
+    def build_heading_tree(self, _doc):
+        return {}
+
+    def _find_node_by_para_index(self, _tree, _index):
+        return {"text": "Head"}
+
+    def _count_all_children(self, _node):
+        return 1  # total block size 2: the heading plus one element
+
+
+def test_clone_heading_block_refuses_a_table_before_inserting_anything():
+    # A table inside the block used to fail mid-loop on getString()
+    # after the heading and first body paragraph were already cloned.
+    elements = [_Para(), _Table()]
+    ctx = SimpleNamespace(
+        doc=_FakeDoc(elements),
+        services=SimpleNamespace(
+            document=_FakeDocSvc(elements[0]),
+            get=lambda _name: _TreeSvc()))
+    result = content.CloneHeadingBlock().execute(ctx, paragraph_index=0)
+    assert result["status"] == "error"
+    assert result["code"] == "not_a_paragraph"
+    assert "nothing was cloned" in result["message"]
+
+
+def test_text_read_refuses_negative_start_and_count():
+    ctx = _Ctx(_Para())
+    bad_start = content.ReadParagraphs().execute(ctx, start_index=-1)
+    assert bad_start["status"] == "error"
+    assert "start_index" in bad_start["message"]
+    bad_count = content.ReadParagraphs().execute(ctx, count=-2)
+    assert bad_count["status"] == "error"
+    assert "count" in bad_count["message"]
+
+
 def test_paragraph_tools_refuse_a_table_slot_without_mutating():
     ctx = _Ctx(_Table())
     tools = (

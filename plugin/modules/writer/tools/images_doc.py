@@ -689,6 +689,7 @@ class DownloadImage(ToolBase):
     """Download an image from URL to local cache."""
 
     name = "image_download"
+    is_mutation = False
     aliases = ["download_image"]
     intent = "media"
     description = (

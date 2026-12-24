@@ -180,6 +180,21 @@ def test_convert_sets_numbering_and_keeps_text_after_the_number():
     assert doc.paragraphs[2].text == "Catatan, geen nummer"
 
 
+def test_start_applies_to_the_first_converted_paragraph_after_a_skip():
+    # Regression: the restart used to key on list position 0, so a
+    # skipped non-match ahead of the first conversion consumed start=.
+    doc = FakeDoc(make_paragraphs())
+    result = call(doc, paragraph_indices=[2, 0, 1], start=5)
+    assert result["status"] == "ok"
+    assert result["count"] == 2
+    assert [item["paragraph_index"] for item in result["converted"]] == [0, 1]
+    first, second = doc.paragraphs[:2]
+    assert first.values["ParaIsNumberingRestart"] is True
+    assert first.values["NumberingStartValue"] == 5
+    assert second.values["ParaIsNumberingRestart"] is False
+    assert "NumberingStartValue" not in second.values
+
+
 def test_nonmatching_paragraph_is_skipped_and_reported():
     doc = FakeDoc(make_paragraphs())
     result = call(doc, paragraph_index=2)

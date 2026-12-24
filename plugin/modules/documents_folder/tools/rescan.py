@@ -16,6 +16,8 @@ class RescanDocFolder(ToolBase):
     """Rescan folder document providers to pick up new/changed documents."""
 
     name = "docgallery_rescan"
+    # Rescan rewrites the gallery index, not the document.
+    is_mutation = False
     aliases = ["docs_folder_rescan"]
     requires_service = "documents"
     description = (

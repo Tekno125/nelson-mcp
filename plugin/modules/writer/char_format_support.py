@@ -336,6 +336,13 @@ def resolve_ranges(ctx, spec):
     if not isinstance(spec, dict):
         raise CharFormatError("target must be an object.")
     start, end = spec.get("start"), spec.get("end")
+    para_keys = [key for key in ("locator", "paragraph_index",
+                                 "paragraph_indices")
+                 if spec.get(key) not in (None, [], "")]
+    if (start is not None or end is not None) and para_keys:
+        raise CharFormatError(
+            "start/end cannot be combined with paragraph targets (%s); "
+            "use one or the other." % ", ".join(para_keys))
     if start is not None or end is not None:
         return _range_from_offsets(ctx, start, end)
     return _ranges_from_targets(ctx, spec)

@@ -2404,6 +2404,8 @@ def check_table_slot_is_not_a_paragraph(h):
             ("text_set", {"text": "HACK"}),
             ("text_set_style", {"style": "Heading 1"}),
             ("text_insert", {"text": "HACK"}),
+            ("text_delete", {}),
+            ("text_duplicate", {}),
     ):
         result = h.call(tool, paragraph_index=1, **kwargs)
         if result.get("code") != "not_a_paragraph" \
@@ -2416,6 +2418,66 @@ def check_table_slot_is_not_a_paragraph(h):
     if problems:
         raise Fail("; ".join(problems))
     return "table slots return not_a_paragraph instead of a UNO traceback"
+
+
+def check_clone_atomicity_and_heading_table(h):
+    """Clone formatting is atomic; heading clone refuses a table block.
+
+    text_clone_format used to apply targets sequentially, so an
+    invalid later target left earlier ones already formatted when the
+    call failed. nav_heading_clone failed mid-loop on a table inside
+    the block, leaving a partial clone behind. Both now refuse before
+    applying anything; UNO outside Nelson reads the result.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>source text</p><p>target text</p>"))
+    h.call("text_char_format", paragraph_index=0, action="apply",
+           properties={"underline": "single"})
+    result = h.call("text_clone_format",
+                    source={"paragraph_index": 0},
+                    targets=[{"paragraph_index": 1},
+                             {"paragraph_index": 9999}])
+    if result.get("status") != "error":
+        raise Fail("clone with a bad target did not fail: %s" % result)
+    underline = h.uno_run(
+        FIND_WRITER_DOC +
+        "e=d.getText().createEnumeration()\n"
+        "ps=[]\n"
+        "while e.hasMoreElements(): ps.append(e.nextElement())\n"
+        "pe=ps[1].createEnumeration()\n"
+        "vals=[]\n"
+        "while pe.hasMoreElements():\n"
+        " q=pe.nextElement()\n"
+        " if q.getString(): vals.append(int(q.getPropertyValue('CharUnderline')))\n"
+        "print(json.dumps(vals))\n")
+    if underline is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if any(v != 0 for v in underline):
+        raise Fail("failed clone still formatted the valid target: %s"
+                   % underline)
+    mixed = h.call("text_char_format", paragraph_index=1, start=0, end=3,
+                   action="apply", properties={"underline": "single"})
+    if mixed.get("status") != "error" \
+            or "cannot be combined" not in mixed.get("message", ""):
+        raise Fail("mixed offset/paragraph target not refused: %s" % mixed)
+
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<h1>Head</h1><p>body one</p>"
+        "<table><tr><td>CELLONE</td></tr></table>"
+        "<p>body two</p><h1>Next</h1><p>tail</p>"))
+    before = h.call("text_read", start_index=0, count=12)["total"]
+    refused = h.call("nav_heading_clone", paragraph_index=0)
+    if refused.get("code") != "not_a_paragraph":
+        raise Fail("heading clone over a table not refused cleanly: %s"
+                   % refused)
+    after = h.call("text_read", start_index=0, count=16)["total"]
+    if after != before:
+        raise Fail("refused heading clone still inserted paragraphs "
+                   "(%s -> %s)" % (before, after))
+    return "clone formatting atomic; heading clone refuses tables whole"
 
 
 def check_listing_leaves_documents_alone(h):
@@ -3949,6 +4011,7 @@ CHECKS = [
     ("table cells merge/split (#2.9)", check_table_cells_merge_split),
     ("table size optimize (#2.7)", check_table_size),
     ("direct character formatting (#2.11)", check_char_format),
+    ("clone atomicity and heading table", check_clone_atomicity_and_heading_table),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

@@ -12,6 +12,7 @@ class GetDocInfo(ToolBase):
     """Get detailed metadata for a specific document in the gallery."""
 
     name = "docgallery_get"
+    is_mutation = False
     aliases = ["docs_gallery_get"]
     requires_service = "documents"
     description = (

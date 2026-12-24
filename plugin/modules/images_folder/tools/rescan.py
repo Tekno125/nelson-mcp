@@ -16,6 +16,8 @@ class RescanImageFolder(ToolBase):
     """Rescan folder gallery providers to pick up new/changed images."""
 
     name = "gallery_rescan"
+    # Rescan rewrites the gallery index, not the document.
+    is_mutation = False
     aliases = ["images_folder_rescan"]
     requires_service = "images"
     description = (

@@ -516,6 +516,12 @@ class ReadParagraphs(ToolBase):
             resolved = doc_svc.resolve_locator(ctx.doc, locator)
             start = resolved.get("para_index", start)
 
+        if start < 0:
+            return {"status": "error",
+                    "message": "start_index must be >= 0."}
+        if count < 0:
+            return {"status": "error", "message": "count must be >= 0."}
+
         from plugin.modules.writer import tracked_text
 
         doc_svc = ctx.services.document
@@ -909,6 +915,10 @@ class DeleteParagraph(ToolBase):
             return {"status": "error",
                     "message": "Paragraph %d not found." % para_index}
 
+        refused = ctx.services.document.not_a_paragraph(target, para_index)
+        if refused:
+            return refused
+
         cursor = doc_text.createTextCursorByRange(target)
         cursor.gotoStartOfParagraph(False)
         cursor.gotoEndOfParagraph(True)
@@ -991,6 +1001,14 @@ class DuplicateParagraph(ToolBase):
         if not elements:
             return {"status": "error",
                     "message": "Paragraph %d not found." % para_index}
+
+        # A table anywhere in the duplicated range refuses the whole
+        # call before anything is inserted, not part-way through.
+        for offset, element in enumerate(elements):
+            refused = ctx.services.document.not_a_paragraph(
+                element, para_index + offset)
+            if refused:
+                return refused
 
         last = elements[-1]
         cursor = doc_text.createTextCursorByRange(last)
@@ -1095,6 +1113,24 @@ class CloneHeadingBlock(ToolBase):
         if not elements:
             return {"status": "error",
                     "message": "Could not collect heading block paragraphs."}
+
+        # A table anywhere in the block refuses the whole clone before
+        # anything is inserted: the insert loop below calls getString()
+        # per element and would otherwise leave a partial clone behind
+        # (observed: heading + first body paragraph cloned, then a raw
+        # "getString" failure on the table element).
+        doc_svc = ctx.services.document
+        for offset, element in enumerate(elements):
+            refused = doc_svc.not_a_paragraph(element, para_index + offset)
+            if refused:
+                refused["message"] = (
+                    "Heading block at paragraph %d contains a table at "
+                    "paragraph %d; nothing was cloned."
+                    % (para_index, para_index + offset))
+                refused["hint"] = (
+                    "Clone the paragraphs around the table separately, "
+                    "or copy the table itself with the table tools.")
+                return refused
 
         # Insert duplicates after the last element of the block
         last = elements[-1]

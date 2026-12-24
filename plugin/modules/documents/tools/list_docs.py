@@ -12,6 +12,7 @@ class ListDocs(ToolBase):
     """List documents from a gallery provider with pagination."""
 
     name = "docgallery_list"
+    is_mutation = False
     aliases = ["docs_gallery_list"]
     requires_service = "documents"
     description = (

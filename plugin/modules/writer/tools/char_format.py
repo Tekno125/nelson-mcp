@@ -217,16 +217,22 @@ class TextCloneFormat(ToolBase):
             return {"status": "ok", "copied": [], "count": 0,
                     "message": "Source has no direct character formatting."}
 
-        applied = 0
-        skipped = []
+        # Resolve every target before applying any of them: applying
+        # sequentially meant an invalid later target left the earlier
+        # ones already cloned when the call then failed.
+        resolved_targets = []
         for spec in targets_spec:
             ranges, error = _resolve(ctx, spec)
             if error:
                 return error
-            for rng in ranges:
-                for name in _apply_changes(rng, pairs):
-                    skipped.append(name)
-                applied += 1
+            resolved_targets.extend(ranges)
+
+        applied = 0
+        skipped = []
+        for rng in resolved_targets:
+            for name in _apply_changes(rng, pairs):
+                skipped.append(name)
+            applied += 1
 
         result = {
             "status": "ok",

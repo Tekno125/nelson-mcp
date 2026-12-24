@@ -182,7 +182,10 @@ class TextNumberingConvert(ToolBase):
                 delete_prefix(paragraph, prefix)
             except (ValueError, RuntimeError) as e:
                 return self._error(str(e))
-            restart = (start is not None and position == 0
+            # The restart belongs to the first *converted* paragraph,
+            # not the first targeted one: a skipped non-match ahead of
+            # it must not consume the start value.
+            restart = (start is not None and not converted
                        and not continue_previous)
             paragraph.setPropertyValue("NumberingStyleName", resolved)
             paragraph.setPropertyValue("NumberingLevel", level)
