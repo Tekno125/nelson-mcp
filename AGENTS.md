@@ -169,9 +169,13 @@ Local bug fixes: `table_delete` falls back to the body text when a table anchor
 has no `getText()`; nav table discovery uses the body element
 enumeration (`document.find_table_paragraph_index`) because a table anchor is
 not a paragraph range; `table_border(action="get")` reads both cell
-`TopBorder`/etc. and the table's `TableBorder2`. Nav tools inside one
-`batch_execute` see pre-batch paragraph ranges (cache invalidation is deferred
-to the end of the batch) — call them in a separate request after table edits.
+`TopBorder`/etc. and the table's `TableBorder2`. Inside one
+`batch_execute`, the document cache is invalidated between mutating steps
+(classified via `detects_mutation` on the effective, alias-pinned args), so
+every step resolves indexes against the layout the previous steps left —
+a raw `paragraph_index` after an insert means the *new* layout; use
+`$last`/`$step.N` chaining as before. Cache deferral still keeps numbering
+stable *within* one step. Smoke check `batch cache between steps`.
 
 ## Project
 

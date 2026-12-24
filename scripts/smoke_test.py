@@ -2131,6 +2131,41 @@ def check_full_replace_preserving_over_table(h):
     return "plain full replace over a table keeps every character"
 
 
+def check_batch_cache_between_steps(h):
+    """Later batch steps see the layout earlier steps left behind.
+
+    Cache invalidation used to be deferred to the end of the batch, so
+    a text_set after an insert in the same batch resolved its index
+    through the pre-batch ranges and edited the wrong paragraph while
+    reporting ok. UNO outside Nelson reads the final order.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>BEFOREeX</p><p>after</p><p>INTRO</p><p>Alpha</p><p>Beta</p>"))
+    result = h.call("batch_execute", operations=[
+        {"tool": "text_insert",
+         "args": {"paragraph_index": 0, "position": "after",
+                  "text": "INSERTED"}},
+        {"tool": "text_set",
+         "args": {"paragraph_index": 2, "text": "HACKED"}},
+    ])
+    if result.get("status") != "ok":
+        raise Fail("batch did not succeed: %s" % result)
+    text = h.uno_run(
+        FIND_WRITER_DOC +
+        "print(json.dumps(d.getText().getString()))\n")
+    if text is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # After the insert, index 2 is "after": that paragraph is the one
+    # that must now read HACKED, ahead of the untouched INTRO.
+    if not ("INSERTED" in text and "HACKED" in text and "INTRO" in text
+            and text.index("INSERTED") < text.index("HACKED")
+            < text.index("INTRO") and "after" not in text):
+        raise Fail("second step edited through the pre-batch cache: %r" % text)
+    return "later steps see the current layout; the right paragraph changed"
+
+
 def check_replace_all_snapshot(h):
     """Replace-all processes only matches present before the edit."""
     h.reset()
@@ -3882,6 +3917,7 @@ CHECKS = [
     ("ranges follow text_find", check_ranges_follow_text_find),
     ("range offsets plain", check_range_offsets_plain),
     ("full replace over table", check_full_replace_preserving_over_table),
+    ("batch cache between steps", check_batch_cache_between_steps),
     ("replace-all snapshot", check_replace_all_snapshot),
     ("stale range expect", check_stale_range_expect),
     ("table-only range offsets", check_table_only_range_offsets),

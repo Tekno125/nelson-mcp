@@ -22,6 +22,36 @@ _LOCATION_KEYS = (
 )
 
 
+def _step_mutates(tool_reg, tool_name, args, ctx):
+    """Whether this step mutates, mirroring the registry's classification.
+
+    The registry pins alias arguments and flattens doc-type params
+    before calling detects_mutation (tool_registry.execute); without
+    the same effective arguments an alias for a merged tool (e.g.
+    add_table_rows -> action="add") would be misread here.
+    """
+    tool = tool_reg.get(tool_name)
+    if tool is None:
+        return False
+    effective = dict(args or {})
+    try:
+        pinned = tool_reg.alias_args(tool_name) or {}
+    except Exception:
+        pinned = {}
+    if pinned:
+        effective.update(pinned)
+    try:
+        from plugin.framework.tool_registry import _flatten_doc_type_params
+        effective = _flatten_doc_type_params(
+            effective, getattr(ctx, "doc_type", None))
+    except Exception:
+        pass
+    try:
+        return bool(tool.detects_mutation(**effective))
+    except Exception:
+        return bool(getattr(tool, "is_mutation", None))
+
+
 def _follow_result(ctx, result):
     """Scroll the view to the location implied by a tool result."""
     if not isinstance(result, dict):
@@ -61,8 +91,10 @@ class ExecuteBatch(ToolBase):
     aliases = ["execute_batch"]
     description = (
         "Execute multiple tool calls in a single request. "
-        "Operations run sequentially with batch mode "
-        "(cache invalidation deferred to end). "
+        "Operations run sequentially; the document cache is invalidated "
+        "between mutating steps, so later steps see the current layout "
+        "(paragraph indexes always refer to the document as the previous "
+        "steps left it). "
         "Stops on first error by default. "
         "BATCH VARIABLES: $last = paragraph_index from previous step, "
         "$last+N / $last-N = offset, "
@@ -225,6 +257,21 @@ class ExecuteBatch(ToolBase):
                     "result": result,
                 })
                 last_result = result
+
+                # Invalidate between steps, not only at the end: without
+                # this, a later step resolves paragraph indexes through
+                # the pre-batch cache and edits the wrong paragraph
+                # after an earlier step inserted or deleted one. A
+                # failed mutating step counts too -- it may have
+                # partially applied before erroring. DocumentCache deferral
+                # still keeps numbering stable *within* one step; this
+                # explicit invalidation is what refreshes between steps.
+                # (The finally below still invalidates once at the end.)
+                if i < len(operations) - 1 and _step_mutates(
+                        tool_reg, tool_name, args, ctx):
+                    doc_svc = ctx.services.get("document")
+                    if doc_svc is not None and ctx.doc is not None:
+                        doc_svc.invalidate_cache(ctx.doc)
 
                 # Update batch variables from result
                 if step_ok:
