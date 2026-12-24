@@ -2098,6 +2098,39 @@ def check_range_offsets_plain(h):
     return "multi-paragraph offsets land, start= finds, write clean; control ok"
 
 
+def check_full_replace_preserving_over_table(h):
+    """Plain full replace over a table must not garble a character.
+
+    replace_preserving_format steps character by character, but the
+    cursor string counts a paragraph/cell break as two characters
+    ("\\r\\n") while goRight steps over it in one, so the pass drifts
+    behind old_text's indexes. Where the new and old text happen to
+    share a character at the drifted position, the equality shortcut
+    kept the wrong character (CELLTWO's "t" survived a replace with
+    "FULLREPLACED"). Ranges containing a break now take the plain
+    replacement. The shorter cell write is what makes the drift and
+    the coincidence line up; UNO outside Nelson reads the result.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>before</p>"
+        "<table><tr><td>CELLONE</td><td>CELLTWO</td></tr></table>"
+        "<p>after</p>"))
+    hit = h.call("text_find", search="CELLONE")["ranges"][0]
+    h.call("text_apply_range", target="range", start=hit["start"],
+           end=hit["end"], content="OMEGA")
+    h.call("text_apply_range", target="full", content="FULLREPLACED")
+    text = h.uno_run(
+        FIND_WRITER_DOC +
+        "print(json.dumps(d.getText().getString()))\n")
+    if text is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if text.strip() != "FULLREPLACED":
+        raise Fail("full replace over a table garbled the text: %r" % text)
+    return "plain full replace over a table keeps every character"
+
+
 def check_replace_all_snapshot(h):
     """Replace-all processes only matches present before the edit."""
     h.reset()
@@ -3848,6 +3881,7 @@ CHECKS = [
     ("reads agree (#48, #49)", check_reads_agree),
     ("ranges follow text_find", check_ranges_follow_text_find),
     ("range offsets plain", check_range_offsets_plain),
+    ("full replace over table", check_full_replace_preserving_over_table),
     ("replace-all snapshot", check_replace_all_snapshot),
     ("stale range expect", check_stale_range_expect),
     ("table-only range offsets", check_table_only_range_offsets),

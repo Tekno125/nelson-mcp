@@ -696,7 +696,7 @@ def replace_preserving_format(model, target_range, new_text, ctx=None):
     Each single-character ``setString()`` inherits ALL character
     properties from the character it replaces.
 
-    Two cases take a plain replace instead (the new text takes the format
+    Three cases take a plain replace instead (the new text takes the format
     of the first character):
 
     - change recording is on: a deleted character stays in the text, so a
@@ -704,7 +704,10 @@ def replace_preserving_format(model, target_range, new_text, ctx=None):
       result ("closes" -> "ends" read "Deltandses"); one deletion and one
       insertion is also what a reviewer wants to see;
     - the range holds an object (an equation): it has no character in the
-      string, so the two would not line up.
+      string, so the two would not line up;
+    - the range contains a paragraph/cell break: the cursor string counts
+      it as two characters but goRight steps over it in one, so the pass
+      drifts off old_text's indexes (see the check below).
 
     Positions are taken from the range itself. They used to come from
     goRight() from the top of the body, which drifted past equations and
@@ -726,7 +729,16 @@ def replace_preserving_format(model, target_range, new_text, ctx=None):
 
     probe = text.createTextCursorByRange(target_range.getStart())
     probe.goRight(old_len, True)
-    if _recording(model) or probe.getString() != old_text:
+    # A range containing a paragraph/cell break cannot go char-by-char:
+    # the cursor string counts the break as two characters ("\r\n") but
+    # goRight steps over it in one, so the main cursor drifts behind
+    # old_text's indexes. The equality shortcut below then retains
+    # whatever character the drifted cursor happens to sit on (observed:
+    # a full-document replace kept CELLTWO's "t" where the new text and
+    # old_text both had "E"). Plain replacement stays correct there;
+    # single-line ranges are unaffected.
+    if (_recording(model) or probe.getString() != old_text
+            or "\r" in old_text):
         cursor = text.createTextCursorByRange(target_range)
         cursor.setString("")
         if new_text:

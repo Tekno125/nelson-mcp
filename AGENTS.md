@@ -127,8 +127,14 @@ offset order, so inserted text is not searched again; matches wholly inside a
 tracked deletion are left out (and do not consume the 200 slots). When there
 are more than 200 live matches, the response reports `truncated` and the limit.
 With Track Changes on, range replacement explicitly records deletion then
-insertion. `DocumentService.find_paragraph_element()` refuses negative
-indexes, and `DocumentService.not_a_paragraph()` returns `code="not_a_paragraph"`
+insertion. `replace_preserving_format` goes char-by-char only for
+single-line ranges: a range containing a paragraph/cell break (`\r` in the
+cursor string) takes the plain fallback, because the string counts the
+break as two characters while `goRight` steps over it in one, which drifts
+the pass off `old_text`'s indexes and can keep the wrong character where
+old and new happen to share one. Smoke check `full replace over table`.
+`DocumentService.find_paragraph_element()` refuses negative indexes, and
+`DocumentService.not_a_paragraph()` returns `code="not_a_paragraph"`
 instead of a raw UNO error when a paragraph tool targets a table slot. Smoke
 checks: `replace-all snapshot`, `replace-all skips deletions`,
 `stale range expect`, `table-only range offsets`, and
