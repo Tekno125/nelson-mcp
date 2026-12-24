@@ -79,7 +79,40 @@ def get_selection_range(model):
 _GO_RIGHT_CHUNK = 8192
 
 
-def get_text_cursor_at_range(model, start, end):
+class InvalidRangeError(ValueError):
+    """A document-wide character range that must not be edited or read.
+
+    Carries a stable ``code`` for the tool response. Raised instead of
+    clamping: silently rewriting an out-of-bounds or cross-cell range
+    edits text the caller did not ask for (and, across cells, used to
+    replace the whole table).
+    """
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def validate_range_offsets(start, end, doc_len):
+    """Refuse offsets that are not ``0 <= start <= end <= doc_len``.
+
+    Returns ``(start, end)`` unchanged when valid.
+    """
+    for label, value in (("start", start), ("end", end)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise InvalidRangeError(
+                "invalid_range",
+                "Range %s must be an integer offset, got %r." % (label, value))
+    if start < 0 or end < start or end > doc_len:
+        raise InvalidRangeError(
+            "range_out_of_bounds",
+            "Range [%d, %d) is outside the document (length %d) or "
+            "reversed. Search again with text_find and use a current "
+            "start/end." % (start, end, doc_len))
+    return start, end
+
+
+def get_text_cursor_at_range(model, start, end, allow_cross_text=False):
     """Create a text cursor that selects the character range ``[start, end)``.
 
     Offsets are the ones text_find and the selection report: the length of
@@ -92,28 +125,40 @@ def get_text_cursor_at_range(model, start, end):
 
     Both ends may land inside a table cell; a cursor cannot cross XText
     objects, so such a range stays in the cell that contains it. A range
-    whose ends are in different texts falls back to the old behaviour of
-    keeping the whole table.
+    whose ends are in different texts is refused with
+    :class:`InvalidRangeError` — snapping it to the whole table used to
+    replace that table when the caller asked for one part of two cells.
+    Callers that legitimately span the whole document (target='full')
+    pass ``allow_cross_text=True`` and keep the old whole-table snap.
 
-    Returns ``None`` on error or invalid range.
+    Returns ``None`` on unexpected errors. Invalid offsets raise
+    :class:`InvalidRangeError` instead of being clamped onto other text.
     """
     try:
         doc_len = _doc_length(model)
-        start = max(0, min(start, doc_len))
-        end = max(0, min(end, doc_len))
-        if start > end:
-            start, end = end, start
+        start, end = validate_range_offsets(start, end, doc_len)
         text = model.getText()
         layout = body_offsets(text)
         first = position_at(text, layout, start)
         last = position_at(text, layout, end, at_end=True)
         if first.getText() != last.getText():
+            if not allow_cross_text:
+                raise InvalidRangeError(
+                    "range_spans_multiple_texts",
+                    "Range [%d, %d) crosses a table-cell/body boundary, "
+                    "and a cursor cannot span separate texts. Narrow it "
+                    "to a single paragraph or a single cell (text_find "
+                    "reports cell_start/cell_end for cell matches), or "
+                    "use target='full' for the whole document."
+                    % (start, end))
             first = position_at(text, layout, start, allow_cells=False)
             last = position_at(text, layout, end, at_end=True,
                                allow_cells=False)
         cursor = first.getText().createTextCursorByRange(first)
         cursor.gotoRange(last, True)
         return cursor
+    except InvalidRangeError:
+        raise
     except Exception:
         log.debug("get_text_cursor_at_range: failed", exc_info=True)
         return None
@@ -452,6 +497,12 @@ def position_at(text, layout, offset, at_end=False, allow_cells=True):
                     if span.get("mapped") is False:
                         continue
                     if span["start"] <= offset <= span["end"]:
+                        return _cell_point(span, offset, at_end)
+                    if at_end and offset == span["end"] + 1:
+                        # Exclusive end exactly after this cell's content:
+                        # the offset sits in the paragraph-break gap before
+                        # the next cell, which no span covers. It belongs
+                        # to this cell's end, not to the next paragraph.
                         return _cell_point(span, offset, at_end)
             if at_end:
                 nxt = next((x for x in layout[i + 1:] if not x[1]), None)

@@ -154,6 +154,36 @@ def test_position_at_resolves_a_table_only_offset_into_its_cell():
     point.assert_called_once_with(layout[0][4][0], 3, False)
 
 
+def test_position_at_end_in_the_break_gap_after_a_cell_stays_in_that_cell():
+    # Spans cover cell text only; the break between cells is a gap no span
+    # owns. An exclusive range end in that gap (the normal end of a
+    # text_find hit in the cell) must resolve to the cell's end, not to
+    # the paragraph after the table.
+    cell_a = Cell("A2", ["charlie"])
+    cell_b = Cell("B2", ["delta"])
+    span_a = {"name": "A2", "cell": cell_a, "start": 21, "end": 27,
+              "width": 2, "mapped": True}
+    span_b = {"name": "B2", "cell": cell_b, "start": 30, "end": 34,
+              "width": 2, "mapped": True}
+    table = Table("Table1", [cell_a, cell_b])
+    layout = [
+        [Para("Intro"), False, 0, 5, 0],
+        [table, True, 7, 36, [span_a, span_b]],
+        [Para("Outro"), False, 37, 42, 37],
+    ]
+
+    class Body:
+        def getStart(self):
+            return "body-start"
+
+        def getEnd(self):
+            return "body-end"
+
+    with patch.object(ops, "_cell_point", return_value="cell-point") as point:
+        assert ops.position_at(Body(), layout, 28, at_end=True) == "cell-point"
+    point.assert_called_once_with(span_a, 28, True)
+
+
 def test_break_width_is_measured_not_hardcoded():
     class Body:
         def createEnumeration(self):

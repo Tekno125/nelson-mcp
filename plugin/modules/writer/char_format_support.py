@@ -283,15 +283,18 @@ def properties_to_copy(source):
 
 def _range_from_offsets(ctx, start, end):
     """One cursor for document-wide ``[start, end)`` character offsets."""
-    from plugin.modules.writer.ops import get_text_cursor_at_range
+    from plugin.modules.writer import ops as _writer_ops
 
     if start is None or end is None:
         raise CharFormatError("start and end must be provided together.")
     try:
         start, end = int(start), int(end)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise CharFormatError("start and end must be integers.")
-    rng = get_text_cursor_at_range(ctx.doc, start, end)
+    try:
+        rng = _writer_ops.get_text_cursor_at_range(ctx.doc, start, end)
+    except _writer_ops.InvalidRangeError as exc:
+        raise CharFormatError(str(exc))
     if rng is None:
         raise CharFormatError("invalid character range.")
     return [rng]

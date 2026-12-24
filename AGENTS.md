@@ -110,7 +110,18 @@ not `getString().find()`; the edge case includes a merge over an empty cell.
 For table-only documents, `body_offsets()` includes the trailing table's cell
 spans and `DocumentService.get_document_length()` uses that document-wide
 length. `text_apply_range(target="range")` accepts optional `expect`; when
-provided, a mismatch returns `code="range_mismatch"` without editing. Search
+provided, a mismatch returns `code="range_mismatch"` without editing.
+Range offsets are strict (no clamping): out-of-bounds or reversed offsets
+return `code="range_out_of_bounds"`, and a range whose ends land in
+different texts (cell↔cell, cell↔body) returns
+`code="range_spans_multiple_texts"` — both without editing. That applies
+to reads too (`text_get_range(scope="range")` and the char-format offset
+targets share `ops.validate_range_offsets` /
+`get_text_cursor_at_range`); the only cross-text path left is
+`allow_cross_text=True` for `target="full"`. An exclusive end exactly at
+a cell's content end falls in the break gap no span owns and resolves to
+that cell's end (`position_at(at_end=True)`), not to the paragraph after
+the table. Search
 replace-all snapshots up to 200 original matches and applies them in reverse
 offset order, so inserted text is not searched again; matches wholly inside a
 tracked deletion are left out (and do not consume the 200 slots). When there

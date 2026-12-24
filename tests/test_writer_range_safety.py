@@ -1,8 +1,12 @@
 # Copyright 2026 Tekno125
 # SPDX-License-Identifier: Apache-2.0
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
+from plugin.modules.writer import char_format_support as cfs
 from plugin.modules.writer import format_support, ops, tracked_text
 from plugin.modules.writer.tools import content
 
@@ -248,3 +252,160 @@ def test_table_only_search_skips_deleted_hits():
     assert [m["start"] for m in live] == [13]
     assert [m["start"] for m in raw] == [12, 13]
     assert raw[0].get("in_deletion") is True
+
+
+# ---------------------------------------------------------------------------
+# Strict range validation (phase 1: refuse instead of clamp/swap/snap)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("start,end", [
+    (-1, 5), (0, 101), (9, 2), (-10, 5), (45, 40),
+])
+def test_validate_range_offsets_refuses_out_of_bounds(start, end):
+    with pytest.raises(ops.InvalidRangeError) as excinfo:
+        ops.validate_range_offsets(start, end, 100)
+    assert excinfo.value.code == "range_out_of_bounds"
+
+
+@pytest.mark.parametrize("start,end", [(0, 0), (0, 100), (40, 45), (100, 100)])
+def test_validate_range_offsets_accepts_in_bounds(start, end):
+    assert ops.validate_range_offsets(start, end, 100) == (start, end)
+
+
+@pytest.mark.parametrize("start,end", [(True, 5), (0, 1.5), ("0", 5)])
+def test_validate_range_offsets_refuses_non_integers(start, end):
+    with pytest.raises(ops.InvalidRangeError) as excinfo:
+        ops.validate_range_offsets(start, end, 100)
+    assert excinfo.value.code == "invalid_range"
+
+
+class _Point:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def getText(self):
+        return self.owner
+
+
+class _CursorRec:
+    def __init__(self, start_point):
+        self.start = start_point
+        self.end = None
+
+    def gotoRange(self, end, _expand):
+        self.end = end
+
+
+class _OwnerText:
+    def __init__(self):
+        self.cursor = None
+
+    def createTextCursorByRange(self, point):
+        self.cursor = _CursorRec(point)
+        return self.cursor
+
+
+class _RangeModel:
+    def __init__(self):
+        self.text = _OwnerText()
+
+    def getText(self):
+        return self.text
+
+
+def test_cursor_at_range_refuses_out_of_bounds_without_resolving():
+    model = _RangeModel()
+    with patch.object(ops, "_doc_length", return_value=100), \
+            patch.object(ops, "position_at") as position_at:
+        with pytest.raises(ops.InvalidRangeError) as excinfo:
+            ops.get_text_cursor_at_range(model, -10, 5)
+    assert excinfo.value.code == "range_out_of_bounds"
+    position_at.assert_not_called()
+
+
+def test_cursor_at_range_refuses_cross_text_range():
+    model = _RangeModel()
+    first = _Point(_OwnerText())
+    last = _Point(_OwnerText())
+    with patch.object(ops, "_doc_length", return_value=100), \
+            patch.object(ops, "body_offsets", return_value=["layout"]), \
+            patch.object(ops, "position_at", side_effect=[first, last]):
+        with pytest.raises(ops.InvalidRangeError) as excinfo:
+            ops.get_text_cursor_at_range(model, 9, 25)
+    assert excinfo.value.code == "range_spans_multiple_texts"
+
+
+def test_cursor_at_range_same_text_returns_cursor():
+    model = _RangeModel()
+    owner = _OwnerText()
+    first, last = _Point(owner), _Point(owner)
+    with patch.object(ops, "_doc_length", return_value=100), \
+            patch.object(ops, "body_offsets", return_value=["layout"]), \
+            patch.object(ops, "position_at", side_effect=[first, last]):
+        cursor = ops.get_text_cursor_at_range(model, 9, 16)
+    assert cursor is owner.cursor
+    assert cursor.end is last
+
+
+def test_cursor_at_range_allow_cross_text_keeps_whole_document_snap():
+    model = _RangeModel()
+    body = _OwnerText()
+    points = [_Point(_OwnerText()), _Point(_OwnerText()),
+              _Point(body), _Point(body)]
+    with patch.object(ops, "_doc_length", return_value=100), \
+            patch.object(ops, "body_offsets", return_value=["layout"]), \
+            patch.object(ops, "position_at", side_effect=points) as position_at:
+        cursor = ops.get_text_cursor_at_range(
+            model, 0, 100, allow_cross_text=True)
+    assert cursor is body.cursor
+    # The snap retry is the allow_cells=False pair.
+    assert position_at.call_args_list[2].kwargs.get("allow_cells") is False
+
+
+def test_document_to_content_range_refuses_out_of_bounds():
+    with patch.object(ops, "_doc_length", return_value=100):
+        with pytest.raises(ops.InvalidRangeError):
+            format_support.document_to_content(
+                object(), None, None, scope="range",
+                range_start=-1, range_end=5)
+
+
+def test_char_format_offsets_surface_the_range_reason():
+    ctx = SimpleNamespace(doc=object())
+    with patch.object(
+            ops, "get_text_cursor_at_range",
+            side_effect=ops.InvalidRangeError(
+                "range_spans_multiple_texts", "crosses a cell boundary")):
+        with pytest.raises(cfs.CharFormatError, match="crosses a cell"):
+            cfs._range_from_offsets(ctx, 0, 5)
+
+
+class _FakeServices:
+    def get(self, _name):
+        return None
+
+
+def test_apply_range_returns_structured_error_for_invalid_range():
+    ctx = SimpleNamespace(doc=object(), ctx=None, services=_FakeServices())
+    with patch.object(
+            ops, "get_text_cursor_at_range",
+            side_effect=ops.InvalidRangeError(
+                "range_out_of_bounds", "outside the document")):
+        result = content.ApplyDocumentContent().execute(
+            ctx, content="X", target="range", start=-10, end=5)
+    assert result["status"] == "error"
+    assert result["code"] == "range_out_of_bounds"
+    assert result["retryable"] is False
+
+
+def test_get_range_returns_structured_error_for_invalid_range():
+    ctx = SimpleNamespace(doc=object(), ctx=None, services=_FakeServices())
+    with patch.object(
+            format_support, "document_to_content",
+            side_effect=ops.InvalidRangeError(
+                "range_spans_multiple_texts", "crosses cells")):
+        result = content.GetDocumentContent().execute(
+            ctx, scope="range", start=1, end=9)
+    assert result["status"] == "error"
+    assert result["code"] == "range_spans_multiple_texts"
+    assert result["retryable"] is False

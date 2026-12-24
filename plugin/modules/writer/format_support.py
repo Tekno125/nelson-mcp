@@ -237,11 +237,15 @@ def document_to_content(model, ctx, services, max_chars=None,
                        fmt, max_chars)
 
     if scope == "range":
+        from plugin.modules.writer import ops as _writer_ops
         start = int(range_start) if range_start is not None else 0
         end = int(range_end) if range_end is not None else 0
-        doc_len = services.document.get_document_length(model) if services else 0
-        start = max(0, min(start, doc_len))
-        end = min(end, doc_len)
+        # Same coordinates as the mutating range path: refuse instead of
+        # clamping, so a read cannot silently return different text than
+        # the offsets asked for. Cross-cell ranges are refused downstream
+        # in _export_copy (InvalidRangeError propagates).
+        _writer_ops.validate_range_offsets(
+            start, end, _writer_ops._doc_length(model))
         return _finish(_export_copy(model, ctx, fmt, start, end) or "",
                        fmt, max_chars)
 
@@ -291,7 +295,8 @@ def _export_copy(model, ctx, fmt, start=None, end=None):
     """
     import html as html_mod
     from plugin.modules.writer import equations
-    from plugin.modules.writer.ops import get_text_cursor_at_range
+    from plugin.modules.writer import ops as _writer_ops
+    get_text_cursor_at_range = _writer_ops.get_text_cursor_at_range
 
     copy = None
     odt_fd, odt_path = tempfile.mkstemp(suffix=".odt", dir=TEMP_DIR)
@@ -362,6 +367,10 @@ def _export_copy(model, ctx, fmt, start=None, end=None):
                 marker = html_mod.escape(marker, quote=False)
             content = content.replace(token, marker)
         return content
+    except _writer_ops.InvalidRangeError:
+        # A refused user range must surface as an error, not as an
+        # empty-but-ok export of some other span.
+        raise
     except Exception as exc:
         log.debug("export of a copy failed: %s", exc)
         return None

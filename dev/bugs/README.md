@@ -10,7 +10,7 @@ hanya untuk fitur yang belum dibuat.
 | File | Topik | Status | Test / catatan |
 |---|---|---|---|
 | [`fork-validation-gaps.md`](fork-validation-gaps.md) | Bug hasil review fork Nelson | Sebagian besar **fixed**; 2 lama masih terbuka, 3 baru 12 Des 2026 fixed di working tree (belum di-deploy) | `tests/test_fork_bug_probes.py`, `tests/test_fork_suspected_bugs.py`, `tests/test_paragraph_target_guards.py`, uji langsung di Writer |
-| [`audit-2026-12-22.md`](audit-2026-12-22.md) | Audit statis 22 Des 2026: kandidat bug di luar test/smoke | Belum diperbaiki, belum ada test baru. Bagian A terkonfirmasi dari kode; bagian B **kandidat, bukan bug** sampai direproduksi; bagian C terverifikasi sehat. Verifikasi live 24 Des 2026 menaikkan B2, B4-sebagian, B5, B6, B12 ke bug teramati (lihat seksi hasil live di file) | Audit statis (`pytest` 595 passed) + uji live Writer 24 Des 2026; smoke tidak dijalankan ulang |
+| [`audit-2026-12-22.md`](audit-2026-12-22.md) | Audit statis 22 Des 2026: kandidat bug di luar test/smoke | A4/B4-sebagian (clamp offset + range lintas sel) **fixed 24 Des 2026** (Fase 1). Bagian A lain terkonfirmasi dari kode; bagian B **kandidat, bukan bug** sampai direproduksi; bagian C terverifikasi sehat. Verifikasi live 24 Des 2026 menaikkan B2, B4-sebagian, B5, B6, B12 ke bug teramati (lihat seksi hasil live di file) | Audit statis + uji live Writer 24 Des 2026; Fase 1: `pytest` 616 passed, smoke 69/69 |
 
 Masih terbuka di `fork-validation-gaps.md`:
 

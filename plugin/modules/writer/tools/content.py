@@ -95,11 +95,18 @@ class GetDocumentContent(ToolBase):
 
         fmt = format_support.resolve_export_format(
             ctx.services.get("config"), kwargs.get("format"))
-        content = format_support.document_to_content(
-            ctx.doc, ctx.ctx, ctx.services,
-            max_chars=None, scope=scope,
-            range_start=range_start, range_end=range_end, fmt=fmt,
-        )
+        try:
+            content = format_support.document_to_content(
+                ctx.doc, ctx.ctx, ctx.services,
+                max_chars=None, scope=scope,
+                range_start=range_start, range_end=range_end, fmt=fmt,
+            )
+        except Exception as exc:
+            from plugin.modules.writer.ops import InvalidRangeError
+            if isinstance(exc, InvalidRangeError):
+                return {"status": "error", "code": exc.code,
+                        "message": str(exc), "retryable": False}
+            raise
         total = len(content)
         content, truncated = content_limit.cut(content, limit)
         doc_len = ctx.services.document.get_document_length(ctx.doc)
@@ -142,6 +149,9 @@ class ApplyDocumentContent(ToolBase):
         "Use target='range' with start/end. "
         "For stale-offset protection, target='range' also accepts expect= "
         "to require the live range text to match before editing. "
+        "A range outside the document, reversed, or crossing a table-cell "
+        "boundary is rejected without editing; narrow such a range to one "
+        "paragraph or one cell. "
         "Rewriting from Markdown loses what Markdown cannot carry: text "
         "colours, underline, footnotes and merged table cells. On a "
         "formatted document, read and write with format='html', or rewrite "
@@ -295,7 +305,9 @@ class ApplyDocumentContent(ToolBase):
                 if use_preserve:
                     from plugin.modules.writer.ops import get_text_cursor_at_range
                     doc_len = ctx.services.document.get_document_length(ctx.doc)
-                    rng = get_text_cursor_at_range(ctx.doc, 0, doc_len)
+                    # The whole document legitimately spans body and cells.
+                    rng = get_text_cursor_at_range(
+                        ctx.doc, 0, doc_len, allow_cross_text=True)
                     format_support.replace_preserving_format(
                         ctx.doc, rng, raw_content, ctx.ctx
                     )
@@ -322,16 +334,19 @@ class ApplyDocumentContent(ToolBase):
                     "message": "expect must be a string.",
                 }
             try:
-                from plugin.modules.writer.ops import get_text_cursor_at_range
+                from plugin.modules.writer import ops as _writer_ops
                 start = int(start_val)
                 end = int(end_val)
-                rng = get_text_cursor_at_range(ctx.doc, start, end)
+                rng = _writer_ops.get_text_cursor_at_range(
+                    ctx.doc, start, end)
                 if rng is None:
                     return {
                         "status": "error",
+                        "code": "invalid_range",
                         "message": (
                             "Invalid range or could not create cursor for "
                             "(%d, %d)" % (start, end)),
+                        "retryable": False,
                     }
                 if expect is not None and rng.getString() != expect:
                     return {
@@ -360,6 +375,9 @@ class ApplyDocumentContent(ToolBase):
                         "status": "ok",
                         "message": "Replaced range [%s, %s)." % (start_val, end_val),
                     }
+            except _writer_ops.InvalidRangeError as exc:
+                return {"status": "error", "code": exc.code,
+                        "message": str(exc), "retryable": False}
             except Exception as exc:
                 return {"status": "error", "message": str(exc)}
 
