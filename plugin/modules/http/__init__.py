@@ -60,26 +60,35 @@ class HttpModule(ModuleBase):
         log.info("Config API routes disabled")
 
     def _on_config_changed(self, **data):
-        key = data.get("key", "")
-        if not key.startswith("http."):
+        # One setting (key=) or a batch from the Options dialog (changes=);
+        # values are re-read from cfg below, never trusted from the event.
+        keys = {data.get("key") or ""}
+        changes = data.get("changes") or ()
+        if isinstance(changes, (list, tuple)):
+            for change in changes:
+                if isinstance(change, dict) and change.get("key"):
+                    keys.add(change["key"])
+        keys = {k for k in keys if isinstance(k, str) and k.startswith("http.")}
+        if not keys:
             return
         cfg = self._services.config.proxy_for(self.name)
 
-        # Toggle server on/off
+        # Toggle server on/off. A dead-but-assigned handle must not block
+        # a restart: only a running server counts as already on.
         enabled = cfg.get("enabled")
-        if enabled and not self._server:
+        if enabled and not (self._server and self._server.is_running()):
             self._start_server(self._services)
         elif not enabled and self._server:
             self._stop_server()
 
         # Browser origin list applies live — no restart needed
-        if key == "http.allowed_origins":
+        if "http.allowed_origins" in keys:
             from plugin.framework.http_server import set_allowed_origins
             set_allowed_origins(cfg.get("allowed_origins") or "")
 
         # So does the access token. Clearing it is refused while the server
         # is bound off-loopback: that would reopen it to the network.
-        if key == "http.auth_token":
+        if "http.auth_token" in keys:
             from plugin.framework.http_server import (
                 is_loopback_host, set_auth_token)
             token = cfg.get("auth_token") or ""
@@ -93,7 +102,7 @@ class HttpModule(ModuleBase):
                 set_auth_token(token)
 
         # Toggle config API routes
-        if key == "http.enable_config_api":
+        if "http.enable_config_api" in keys:
             if cfg.get("enable_config_api") and not self._config_api_registered:
                 self._register_config_routes()
             elif not cfg.get("enable_config_api") and self._config_api_registered:

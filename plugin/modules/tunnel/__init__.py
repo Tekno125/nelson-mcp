@@ -328,8 +328,15 @@ class TunnelModule(ModuleBase):
             self._manager.start_tunnel()
 
     def _on_config_changed(self, **data):
-        key = data.get("key", "")
-        if not key.startswith("tunnel."):
+        # One setting (key=) or a batch from the Options dialog (changes=);
+        # a batch restarts the tunnel once, not once per changed key.
+        keys = {data.get("key") or ""}
+        changes = data.get("changes") or ()
+        if isinstance(changes, (list, tuple)):
+            for change in changes:
+                if isinstance(change, dict) and change.get("key"):
+                    keys.add(change["key"])
+        if not any(isinstance(k, str) and k.startswith("tunnel.") for k in keys):
             return
         cfg = self._services.config.proxy_for(self.name)
         if cfg.get("auto_start"):

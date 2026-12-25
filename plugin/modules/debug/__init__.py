@@ -34,8 +34,14 @@ class DebugModule(ModuleBase):
             services.events.subscribe("config:changed", self._on_config_changed)
 
     def _on_config_changed(self, **data):
-        key = data.get("key", "")
-        if key == "debug.enable_api":
+        # One setting (key=) or a batch from the Options dialog (changes=).
+        keys = {data.get("key") or ""}
+        changes = data.get("changes") or ()
+        if isinstance(changes, (list, tuple)):
+            for change in changes:
+                if isinstance(change, dict) and change.get("key"):
+                    keys.add(change["key"])
+        if "debug.enable_api" in keys:
             cfg = self._services.config.proxy_for(self.name)
             if cfg.get("enable_api") and not self._routes_registered:
                 self._register_routes(self._services)
