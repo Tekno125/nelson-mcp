@@ -136,6 +136,32 @@ def test_rectangular_cells():
         tc.rectangular_cells(["B2.1.1"], ["B2.1.1"])
 
 
+def test_parse_range_refuses_more_cells_than_the_table_has():
+    # The count is arithmetic: this must refuse without ever building
+    # the ten-million-name list it used to expand on the main thread.
+    assert tc.range_cell_count("B2:D5") == 12
+    with pytest.raises(ValueError) as exc:
+        tc.parse_range("A1:A10000000", max_cells=4)
+    assert exc.value.code == "cell_not_found"
+    with pytest.raises(ValueError) as exc:
+        tc.resolve_target({"range": "A1:A10000000"}, max_cells=4)
+    assert exc.value.code == "cell_not_found"
+    assert tc.parse_range("A1:B2", max_cells=4) == ["A1", "B1", "A2", "B2"]
+
+
+def test_missing_and_holes_messages_stay_bounded():
+    names = ["A%d" % i for i in range(1, 21)]
+    with pytest.raises(ValueError) as exc:
+        tc.rectangular_cells(names, ["A1"])
+    assert exc.value.code == "cell_not_found"
+    assert "and 9 more" in str(exc.value)
+
+    with pytest.raises(ValueError) as exc:
+        tc.rectangular_cells(["A1", "A100000"], ["A1", "A100000"])
+    assert exc.value.code == "non_rectangular"
+    assert "cells missing" in str(exc.value)
+
+
 def test_split_direction_to_uno():
     # Writer dialog: horizontal -> rows -> bHorizontal=True; vertical -> columns.
     assert tc.split_direction_to_uno("horizontal") is True

@@ -58,8 +58,8 @@ def format_cell(column, row):
     return "%s%d" % (letters, row + 1)
 
 
-def parse_range(spec):
-    """Expand 'A1:B2' into an inclusive, row-major list of cell names."""
+def _range_corners(spec):
+    """((first_col, first_row), (last_col, last_row)) for 'A1:B2'."""
     if not isinstance(spec, str):
         raise TargetError("invalid_params", "range must be a string like 'A1:B2'.")
     match = _RANGE.match(spec.strip().upper())
@@ -73,12 +73,36 @@ def parse_range(spec):
         raise TargetError(
             "invalid_params",
             "Range corners are reversed: '%s'." % spec)
+    return (first_col, first_row), (last_col, last_row)
+
+
+def range_cell_count(spec):
+    """Cell count of 'A1:B2' computed arithmetically, without expanding."""
+    (first_col, first_row), (last_col, last_row) = _range_corners(spec)
+    return (last_col - first_col + 1) * (last_row - first_row + 1)
+
+
+def parse_range(spec, max_cells=None):
+    """Expand 'A1:B2' into an inclusive, row-major list of cell names.
+
+    With max_cells given (the target table's actual cell count), a
+    range covering more cells than the table has is refused before
+    the expansion: 'A1:A10000000' used to build a ten-million list on
+    the main thread before validation ever looked at the table.
+    """
+    (first_col, first_row), (last_col, last_row) = _range_corners(spec)
+    count = (last_col - first_col + 1) * (last_row - first_row + 1)
+    if max_cells is not None and count > max_cells:
+        raise TargetError(
+            "cell_not_found",
+            "Range '%s' covers %d cells but the table has only %d."
+            % (spec, count, max_cells))
     return [format_cell(col, row)
             for row in range(first_row, last_row + 1)
             for col in range(first_col, last_col + 1)]
 
 
-def resolve_target(kwargs):
+def resolve_target(kwargs, max_cells=None):
     """Return unique, validated cell names from `cells` or `range`."""
     cells = kwargs.get("cells")
     spec = kwargs.get("range")
@@ -100,7 +124,7 @@ def resolve_target(kwargs):
             if name not in names:
                 names.append(name)
         return names
-    return parse_range(spec)
+    return parse_range(spec, max_cells=max_cells)
 
 
 def rectangular_cells(names, available):
@@ -114,26 +138,39 @@ def rectangular_cells(names, available):
     present = {str(name).upper() for name in available}
     missing = [name for name in names if name not in present]
     if missing:
+        shown = ", ".join(missing[:10])
+        if len(missing) > 10:
+            shown += " and %d more" % (len(missing) - 10)
         raise TargetError(
             "cell_not_found",
-            "Cell(s) not found in the table: %s." % ", ".join(missing))
+            "Cell(s) not found in the table: %s." % shown)
     first_col = min(col for col, _ in coords)
     last_col = max(col for col, _ in coords)
     first_row = min(row for _, row in coords)
     last_row = max(row for _, row in coords)
-    # Row-major order matches the cursor's selection order; build it once
-    # and derive the expected set from it.
-    ordered = [format_cell(col, row)
-               for row in range(first_row, last_row + 1)
-               for col in range(first_col, last_col + 1)]
-    expected = set(ordered)
     given = set(names)
-    if given != expected:
-        holes = sorted(expected - given)
+    box_count = (last_col - first_col + 1) * (last_row - first_row + 1)
+    if box_count != len(given):
+        # Non-rectangular: name the holes only when the box is small
+        # enough to list them; a sparse pair of far-apart cells must
+        # not expand their whole bounding box just to report it.
+        if box_count > 10000:
+            raise TargetError(
+                "non_rectangular",
+                "Cells must form a rectangular range; %d cells missing "
+                "from the bounding box." % (box_count - len(given)))
+        ordered = [format_cell(col, row)
+                   for row in range(first_row, last_row + 1)
+                   for col in range(first_col, last_col + 1)]
+        holes = sorted(set(ordered) - given)
         raise TargetError(
             "non_rectangular",
             "Cells must form a rectangular range; missing %s."
             % (", ".join(holes) or "part of the bounding box"))
+    # Row-major order matches the cursor's selection order.
+    ordered = [format_cell(col, row)
+               for row in range(first_row, last_row + 1)
+               for col in range(first_col, last_col + 1)]
     return ordered, ordered[0], ordered[-1]
 
 
@@ -246,7 +283,8 @@ class TableCells(ToolBase):
         count = None
         horizontal = None
         try:
-            names = resolve_target(kwargs)
+            names = resolve_target(
+                kwargs, max_cells=len(table.getCellNames()))
             if action == "merge":
                 if len(names) < 2:
                     raise TargetError(
