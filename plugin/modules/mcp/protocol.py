@@ -683,6 +683,7 @@ class MCPProtocolHandler:
             doc_type=doc_type,
             services=svc_registry,
             caller="mcp",
+            tool_allowed=self._allows,
         )
 
         # _resolved names the document the tool worked on. Tools that need no

@@ -191,11 +191,12 @@ def has_description_key(obj):
     return False
 
 
-def execute_tool_info(**kwargs):
+def execute_tool_info(tool_allowed=None, **kwargs):
     reg = make_registry()
     services = FakeServices(reg, make_watcher())
     ctx = ToolContext(doc=None, ctx=None, doc_type="writer",
-                      services=services, caller="test")
+                      services=services, caller="test",
+                      tool_allowed=tool_allowed)
     return reg.execute("tool_info", ctx, **kwargs)
 
 
@@ -338,6 +339,31 @@ def test_tool_info_detail_batch_alias_and_unknown():
     assert set(by_name) == {"text_paragraph", "text_read"}
     assert by_name["text_paragraph"]["description"] == LONG_FORMAT
     assert result["unknown"] == ["no_such_tool"]
+
+
+def test_tool_info_accepts_a_single_name_string():
+    result = execute_tool_info(names="text_read")
+    assert result["status"] == "ok" and result["mode"] == "detail"
+    assert [t["name"] for t in result["tools"]] == ["text_read"]
+
+
+def test_tool_info_rejects_non_list_names():
+    result = execute_tool_info(names=123)
+    assert result["status"] == "error"
+    assert result["code"] == "invalid_params"
+    assert result["retryable"] is False
+
+
+def test_tool_info_tree_and_detail_respect_the_endpoint_filter():
+    only_reading = lambda name: name == "text_read"  # noqa: E731
+    result = execute_tool_info(
+        tool_allowed=only_reading, names=["text_paragraph", "text_read"])
+    assert [t["name"] for t in result["tools"]] == ["text_read"]
+    assert result["unknown"] == ["text_paragraph"]
+
+    tree = execute_tool_info(tool_allowed=only_reading)
+    assert tree["mode"] == "tree"
+    assert "text_paragraph" not in tree["groups"].get("text", [])
 
 
 def test_tool_info_returns_original_param_descriptions():

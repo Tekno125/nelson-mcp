@@ -17,14 +17,19 @@ class ToolContext:
         doc_type:  Detected document type ("writer", "calc", "draw", "impress").
         services:  ServiceRegistry — access to all services.
         caller:    Who triggered the call ("chatbot", "mcp", "menu").
+        tool_allowed: Optional endpoint predicate (canonical name ->
+                 bool), set by the MCP protocol handler for this call;
+                 None means unfiltered (internal callers).
     """
 
-    __slots__ = ("doc", "ctx", "doc_type", "services", "caller")
+    __slots__ = ("doc", "ctx", "doc_type", "services", "caller", "tool_allowed")
 
     def __init__(self, doc: Any, ctx: Any, doc_type: Optional[str],
-                 services: Any, caller: str = "") -> None:
+                 services: Any, caller: str = "",
+                 tool_allowed: Any = None) -> None:
         self.doc = doc
         self.ctx = ctx
         self.doc_type = doc_type
         self.services = services
         self.caller = caller
+        self.tool_allowed = tool_allowed

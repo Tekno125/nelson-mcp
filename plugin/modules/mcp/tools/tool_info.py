@@ -10,7 +10,9 @@ Called without names it returns the tool list as a tree grouped by
 schema (description + inputSchema, parameter descriptions included)
 of each requested tool in one call. Aliases resolve to the current
 tool name, and unknown names come back as an ``unknown`` list instead
-of failing the whole call.
+of failing the whole call. On an endpoint, only tools that endpoint
+exposes are described; anything else is reported as unknown. Doc-type
+and requires_service visibility are not mirrored.
 """
 
 from plugin.framework.schema_convert import to_mcp_schema
@@ -70,18 +72,45 @@ class ToolInfo(ToolBase):
                 "retryable": False,
             }
 
-        names = kwargs.get("names") or []
+        raw = kwargs.get("names")
+        if raw is None or raw == "" or raw == []:
+            names = []
+        elif isinstance(raw, str):
+            # A single name as a bare string is the common caller slip;
+            # iterating it would report one "unknown" per character.
+            names = [raw]
+        elif isinstance(raw, (list, tuple)):
+            names = list(raw)
+        else:
+            return {
+                "status": "error",
+                "code": "invalid_params",
+                "message": "names must be a string or a list of tool names.",
+                "retryable": False,
+            }
+
+        # Endpoint visibility: on a compact endpoint this tool must only
+        # describe tools that endpoint itself exposes (the protocol
+        # passes its _allows predicate via the context). Internal
+        # callers have no predicate and stay unfiltered. Doc-type and
+        # requires_service visibility are not mirrored here.
+        allowed = getattr(ctx, "tool_allowed", None)
+
+        def _visible(tool):
+            return allowed is None or allowed(tool.name)
+
         if not names:
             tools = [registry.get(name)
                      for name in registry.list_tool_names()]
+            visible = [t for t in tools if t is not None and _visible(t)]
             result = {"status": "ok", "mode": "tree"}
-            result.update(build_tree([t for t in tools if t is not None]))
+            result.update(build_tree(visible))
             return result
 
         detail, unknown = [], []
         for name in names:
             tool = registry.get(name) if isinstance(name, str) else None
-            if tool is None:
+            if tool is None or not _visible(tool):
                 unknown.append(name)
                 continue
             detail.append(to_mcp_schema(tool))
