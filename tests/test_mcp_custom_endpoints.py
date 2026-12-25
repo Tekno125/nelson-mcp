@@ -135,6 +135,77 @@ def test_mixed_config_registers_only_valid_entries(caplog):
     assert "no tool lines" in caplog.text
 
 
+def test_malformed_entries_are_skipped_without_stopping_valid_ones(caplog):
+    entries = [
+        ALL_ENTRY,
+        "junk",
+        {"name": "intpath", "path": 123, "enabled": True, "tools": "*"},
+        {"name": "strdisabled", "path": "/mcp/off", "enabled": "false",
+         "tools": "*"},
+        {"name": "listtools", "path": "/mcp/list-tools", "enabled": True,
+         "tools": ["text_*"]},
+        {"name": "spacepath", "path": "/mcp/bad path", "enabled": True,
+         "tools": "*"},
+    ]
+    with caplog.at_level(logging.WARNING, logger="nelson.mcp"):
+        module, routes = register(entries)
+    assert routes.paths() == {
+        ("POST", "/mcp/all"), ("GET", "/mcp/all"), ("DELETE", "/mcp/all"),
+        ("POST", "/mcp/list-tools"), ("GET", "/mcp/list-tools"),
+        ("DELETE", "/mcp/list-tools")}
+    assert module._custom_routes == ["/mcp/all", "/mcp/list-tools"]
+    assert module._open_documents_endpoints
+    assert "not an object" in caplog.text
+    assert "disabled" in caplog.text
+
+
+def test_malformed_json_config_is_logged_not_silent(caplog):
+    routes = FakeRoutes()
+    module = SimpleNamespace(name="mcp", _custom_routes=[],
+                             _open_documents_endpoints=False)
+    services = SimpleNamespace(
+        http_routes=routes,
+        config=SimpleNamespace(
+            proxy_for=lambda name: SimpleNamespace(
+                get=lambda key, default=None: "{oops")))
+    with caplog.at_level(logging.WARNING, logger="nelson.mcp"):
+        MCPModule._register_custom_endpoints(module, services)
+    assert routes.added == []
+    assert "malformed mcp.custom_endpoints" in caplog.text
+
+
+def test_half_registered_entry_is_rolled_back():
+    class FlakyRoutes(FakeRoutes):
+        def __init__(self):
+            super().__init__()
+            self.removed = []
+
+        def add(self, method, path, handler, raw=False):
+            if path == "/mcp/boom" and method == "GET":
+                raise RuntimeError("boom")
+            super().add(method, path, handler, raw=raw)
+
+        def remove(self, method, path):
+            self.removed.append((method, path))
+            self.added = [a for a in self.added
+                          if (a[0], a[1]) != (method, path)]
+
+    routes = FlakyRoutes()
+    module = SimpleNamespace(name="mcp", _custom_routes=[],
+                             _open_documents_endpoints=False)
+    services = FakeServices([
+        {"name": "boom", "path": "/mcp/boom", "enabled": True,
+         "open_documents": True, "tools": "*"},
+        ALL_ENTRY,
+    ], routes)
+    MCPModule._register_custom_endpoints(module, services)
+    assert ("POST", "/mcp/boom") in routes.removed
+    assert all(path != "/mcp/boom" for _m, path in routes.paths())
+    assert module._custom_routes == ["/mcp/all"]
+    # The failed entry's open_documents flag must not leak into state.
+    assert module._open_documents_endpoints is True  # from ALL_ENTRY only
+
+
 def test_write_reset_backup_saves_changed_values_as_json(tmp_path):
     """The reset button snapshots changed values before overwriting
     them; the file lands in the given directory with a timestamped

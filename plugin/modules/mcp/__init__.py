@@ -337,71 +337,120 @@ class MCPModule(ModuleBase):
         self._custom_routes = []
         log.info("MCP routes registered")
 
-        # Register custom filtered endpoints
-        self._register_custom_endpoints(services)
+        # Register custom filtered endpoints. Registration isolates
+        # each entry (see _register_custom_endpoints); this wrap is the
+        # safety net so malformed config data can never take the
+        # built-in routes -- or module initialization -- down with it.
+        try:
+            self._register_custom_endpoints(services)
+        except Exception:
+            log.exception("Custom MCP endpoints failed to register; "
+                          "built-in routes are unaffected")
 
 
     def _register_custom_endpoints(self, services):
-        """Register custom filtered MCP endpoints from config."""
+        """Register custom filtered MCP endpoints from config.
+
+        Each entry is isolated: a malformed entry is logged and skipped
+        (with any routes it half-registered rolled back), never taking
+        the remaining entries -- or module initialization -- down with
+        it. Config data is user-editable, so it is treated as hostile
+        to the registration pass, if not to the process.
+        """
         cfg = services.config.proxy_for(self.name)
         raw = cfg.get("custom_endpoints") or "[]"
         try:
             endpoints = json.loads(raw) if isinstance(raw, str) else raw
-        except (json.JSONDecodeError, TypeError):
+        except (json.JSONDecodeError, TypeError) as e:
+            log.warning("Ignoring malformed mcp.custom_endpoints config "
+                        "(%s); no custom endpoints registered.", e)
             return
         if not isinstance(endpoints, list):
+            log.warning("Ignoring mcp.custom_endpoints config: expected "
+                        "a list, got %s; no custom endpoints registered.",
+                        type(endpoints).__name__)
             return
 
         routes = services.http_routes
         self._open_documents_endpoints = False
         registered_paths = set()
 
-        for ep in endpoints:
-            name = ep.get("name", "")
-            path = ep.get("path", "")
-            if not path or not path.startswith("/mcp/"):
-                log.warning("Skipping custom MCP endpoint %r: path %r "
-                            "must start with /mcp/", name, path)
-                continue
-            if not ep.get("enabled", True):
-                log.warning("Skipping custom MCP endpoint %r (%s): "
-                            "disabled", name, path)
+        for index, ep in enumerate(endpoints):
+            name = ep.get("name", "") if isinstance(ep, dict) else ""
+            path = ep.get("path", "") if isinstance(ep, dict) else ""
+            added = []
+            try:
+                if not isinstance(ep, dict):
+                    raise ValueError(
+                        "entry %d is not an object" % index)
+                if (not isinstance(path, str) or not path
+                        or not path.startswith("/mcp/")
+                        or any(c.isspace() for c in path)
+                        or "?" in path or "#" in path):
+                    log.warning("Skipping custom MCP endpoint %r: path %r "
+                                "must start with /mcp/ and contain no "
+                                "spaces, '?' or '#'", name, path)
+                    continue
+                if not _flag(ep.get("enabled", True)):
+                    log.warning("Skipping custom MCP endpoint %r (%s): "
+                                "disabled", name, path)
+                    continue
+
+                tools_raw = ep.get("tools", "")
+                if isinstance(tools_raw, (list, tuple)):
+                    if not all(isinstance(x, str) for x in tools_raw):
+                        raise ValueError("tools entries must be strings")
+                    tools_text = "\n".join(tools_raw)
+                elif tools_raw is None or isinstance(tools_raw, str):
+                    tools_text = tools_raw or ""
+                else:
+                    raise ValueError(
+                        "tools must be text or a list of tool names")
+                tool_filter = parse_tool_lines(tools_text)
+                if not tool_filter:
+                    # No tool lines: the endpoint is not registered at all
+                    # (its routes 404). Logged, not silent, so a half-filled
+                    # entry is diagnosable from nelson.log alone; a preset
+                    # pre-fills the list so this needs no hand-typing.
+                    log.warning("Skipping custom MCP endpoint %r (%s): no "
+                                "tool lines — not registered; use a preset "
+                                "to pre-fill the tool list", name, path)
+                    continue
+
+                if path in registered_paths:
+                    log.warning("Skipping duplicate custom MCP endpoint "
+                                "%r (%s): path already registered",
+                                name, path)
+                    continue
+
+                # Old configs used "expose_all"; read it as an alias so an
+                # endpoint does not silently disappear after the upgrade.
+                open_documents = _flag(
+                    ep.get("open_documents", ep.get("expose_all", False)))
+                compact = _flag(ep.get("compact", False))
+
+                # Create a filtered protocol handler
+                from plugin.modules.mcp.protocol import MCPProtocolHandler
+                handler = MCPProtocolHandler(services,
+                                             tool_filter=tool_filter,
+                                             open_documents=open_documents,
+                                             compact=compact)
+
+                for method, handler_fn in (
+                        ("POST", handler.handle_mcp_post),
+                        ("GET", handler.handle_mcp_sse),
+                        ("DELETE", handler.handle_mcp_delete)):
+                    routes.add(method, path, handler_fn, raw=True)
+                    added.append(method)
+            except Exception as e:
+                for method in added:
+                    routes.remove(method, path)
+                log.warning("Skipping custom MCP endpoint %r (%s): %s",
+                            name, path, e)
                 continue
 
-            tool_filter = parse_tool_lines(ep.get("tools", ""))
-            if not tool_filter:
-                # No tool lines: the endpoint is not registered at all
-                # (its routes 404). Logged, not silent, so a half-filled
-                # entry is diagnosable from nelson.log alone; a preset
-                # pre-fills the list so this needs no hand-typing.
-                log.warning("Skipping custom MCP endpoint %r (%s): no "
-                            "tool lines — not registered; use a preset "
-                            "to pre-fill the tool list", name, path)
-                continue
-
-            if path in registered_paths:
-                log.warning("Skipping duplicate custom MCP endpoint "
-                            "%r (%s): path already registered",
-                            name, path)
-                continue
-
-            # Old configs used "expose_all"; read it as an alias so an
-            # endpoint does not silently disappear after the upgrade.
-            open_documents = _flag(
-                ep.get("open_documents", ep.get("expose_all", False)))
+            # Commit endpoint state only after every route landed.
             self._open_documents_endpoints |= open_documents
-            compact = _flag(ep.get("compact", False))
-
-            # Create a filtered protocol handler
-            from plugin.modules.mcp.protocol import MCPProtocolHandler
-            handler = MCPProtocolHandler(services,
-                                         tool_filter=tool_filter,
-                                         open_documents=open_documents,
-                                         compact=compact)
-
-            routes.add("POST", path, handler.handle_mcp_post, raw=True)
-            routes.add("GET", path, handler.handle_mcp_sse, raw=True)
-            routes.add("DELETE", path, handler.handle_mcp_delete, raw=True)
             self._custom_routes.append(path)
             registered_paths.add(path)
             log.info("Custom MCP endpoint: %s (%s, %d tool lines%s%s)",
