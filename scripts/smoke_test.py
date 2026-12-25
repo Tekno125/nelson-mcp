@@ -594,6 +594,17 @@ def check_open_documents_endpoint(h):
         read = h.call("text_read", _path=path, _document="id:%s" % doc_id)
         if read.get("status") != "ok" or "Writer body" not in json.dumps(read):
             problems.append("text_read with _document answered %s" % read)
+    # Reconfigure the same path live. Existing paths must be replaced without
+    # an unregister gap, and the endpoint must advertise its new filter.
+    h.set_config("mcp.custom_endpoints", json.dumps([{
+        "name": "both", "path": path, "enabled": True,
+        "open_documents": True, "tools": "doc_list_open"}]))
+    refreshed = h.tool_names_at(path)
+    if refreshed != {"doc_list_open"}:
+        problems.append("same-path refresh kept stale tools: %s"
+                        % sorted(refreshed))
+    if h.call("doc_list_open", _path=path).get("status") != "ok":
+        problems.append("same-path refreshed endpoint did not execute")
     h.set_config("mcp.custom_endpoints", "[]")
     try:
         h.rpc_at(path, "tools/list")
@@ -603,7 +614,22 @@ def check_open_documents_endpoint(h):
     if problems:
         raise Fail("; ".join(problems))
     return ("Writer and Calc tools listed together, narrowed by the tool "
-            "lines; _document targets the Writer document; edits apply live")
+            "lines; _document targets Writer; same-path filter refresh applies live")
+
+
+def check_unknown_tool_error(h):
+    """Unknown names return a structured tool error before doc resolution."""
+    h.reset()
+    result = h.call("nelson_tool_that_does_not_exist")
+    if (result.get("status") != "error"
+            or result.get("code") != "unknown_tool"
+            or "nelson_tool_that_does_not_exist" not in result.get("message", "")):
+        raise Fail("unknown tool returned %s" % result)
+    h.call("doc_create", doc_type="writer")
+    with_doc = h.call("nelson_tool_that_does_not_exist")
+    if with_doc.get("code") != "unknown_tool":
+        raise Fail("unknown tool with document returned %s" % with_doc)
+    return "unknown name returns structured unknown_tool with and without a document"
 
 
 def check_alias_still_resolves(h):
@@ -4068,6 +4094,7 @@ CHECKS = [
     ("no document is no document (#43)", check_no_document_is_no_document),
     ("doc-type filtering", check_doc_type_filtering),
     ("open documents endpoint", check_open_documents_endpoint),
+    ("unknown tool error", check_unknown_tool_error),
     ("deprecated aliases", check_alias_still_resolves),
     ("mutation classification", check_mutation_classification),
     ("document round-trip", check_round_trip),

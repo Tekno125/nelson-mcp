@@ -13,6 +13,7 @@ Supports custom filtered endpoints for smaller LLMs.
 import json
 import logging
 import os
+from datetime import datetime
 
 from plugin.framework.module_base import ModuleBase
 
@@ -198,14 +199,18 @@ def _write_reset_backup(snapshot, directory=None):
     abort the reset rather than overwrite values without a backup.
     The file can hold tokens from changed keys — treat it as secret.
     """
-    from datetime import datetime
-
     directory = directory or os.path.expanduser("~")
-    path = os.path.join(
-        directory,
-        "nelson-config-backup-%s.json"
-        % datetime.now().strftime("%Y%m%d-%H%M%S"))
-    with open(path, "w", encoding="utf-8") as fh:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    base = os.path.join(directory, "nelson-config-backup-%s" % stamp)
+    suffix = 0
+    while True:
+        path = "%s%s.json" % (base, "" if suffix == 0 else "-%d" % suffix)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError:
+            suffix += 1
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(snapshot, fh, indent=2, sort_keys=True, default=str)
         fh.write("\n")
     return path
@@ -249,7 +254,7 @@ def on_reset_defaults():
                "nothing was reset.")
         return
     try:
-        changed = cfg.reset_defaults()
+        changed = cfg.reset_defaults(snapshot=snapshot)
     except Exception:
         log.exception("Reset failed after backup")
         msgbox(ctx, "Nelson",
@@ -304,9 +309,19 @@ class MCPModule(ModuleBase):
         elif not enabled and self._routes_registered:
             self._unregister_routes(self._services)
         elif key == "mcp.custom_endpoints" and self._routes_registered:
-            # Apply an edited list now, not at the next restart.
-            self._unregister_custom_endpoints(self._services)
+            # Register replacements before removing old paths. Each route
+            # key is atomically replaced by HttpRouteRegistry.add(), so an
+            # in-flight HTTP lookup sees either the old or new handler, not
+            # a temporary 404. Remove paths omitted from the new config last.
+            old_paths = list(self._custom_routes)
+            self._custom_routes = []
             self._register_custom_endpoints(self._services)
+            # Registration records the complete new path set. Existing paths
+            # have already been replaced in place; remove only stale paths.
+            self._custom_routes = list(dict.fromkeys(self._custom_routes))
+            for path in set(old_paths) - set(self._custom_routes):
+                for method in ("POST", "GET", "DELETE"):
+                    self._services.http_routes.remove(method, path)
 
     def _register_routes(self, services):
         from plugin.modules.mcp.protocol import MCPProtocolHandler
@@ -436,12 +451,13 @@ class MCPModule(ModuleBase):
                                              open_documents=open_documents,
                                              compact=compact)
 
-                for method, handler_fn in (
-                        ("POST", handler.handle_mcp_post),
-                        ("GET", handler.handle_mcp_sse),
-                        ("DELETE", handler.handle_mcp_delete)):
-                    routes.add(method, path, handler_fn, raw=True)
-                    added.append(method)
+                route_group = [
+                    ("POST", path, handler.handle_mcp_post, True, False),
+                    ("GET", path, handler.handle_mcp_sse, True, False),
+                    ("DELETE", path, handler.handle_mcp_delete, True, False),
+                ]
+                routes.add_many(route_group)
+                added.extend(("POST", "GET", "DELETE"))
             except Exception as e:
                 for method in added:
                     routes.remove(method, path)

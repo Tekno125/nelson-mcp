@@ -96,6 +96,43 @@ class TestSetGet:
         config_svc.set("mcp.port", 9000)
         assert store["mcp.port"] == 9000
 
+    def test_failed_single_write_raises_without_event(self, config_svc, manifest,
+                                                      monkeypatch):
+        config_svc.set_manifest(manifest)
+        events = EventBus()
+        received = []
+        events.subscribe("config:changed", lambda **kw: received.append(kw))
+        config_svc.set_events(events)
+        monkeypatch.setattr(config_svc, "_registry_write", lambda *_a: False)
+        with pytest.raises(RuntimeError, match="Failed to write config key"):
+            config_svc.set("mcp.port", 9000)
+        assert received == []
+
+    def test_reset_uses_supplied_backup_snapshot(self, config_svc, manifest,
+                                                store, monkeypatch):
+        config_svc.set_manifest(manifest)
+        config_svc.set("mcp.port", 9000)
+        saved = {"mcp.port": 9000}
+        config_svc.set("mcp.host", "changed-after-backup")
+        reset = config_svc.reset_defaults(snapshot=saved)
+        assert reset == saved
+        assert store["mcp.port"] == 8766
+        assert store["mcp.host"] == "changed-after-backup"
+
+    def test_failed_batch_write_raises_without_event(self, config_svc, manifest,
+                                                     monkeypatch):
+        config_svc.set_manifest(manifest)
+        events = EventBus()
+        received = []
+        events.subscribe("config:changed", lambda **kw: received.append(kw))
+        config_svc.set_events(events)
+        monkeypatch.setattr(config_svc, "_registry_write_node",
+                            lambda *_a: False)
+        with pytest.raises(RuntimeError, match="Failed to write config node"):
+            config_svc.set_batch({"mcp.port": 9000},
+                                 old_values={"mcp.port": 8766})
+        assert received == []
+
     def test_remove(self, config_svc, manifest):
         config_svc.set_manifest(manifest)
         config_svc.set("mcp.port", 9000)

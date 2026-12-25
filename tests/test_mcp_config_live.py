@@ -26,13 +26,14 @@ def _module(enabled=True):
     cfg = ConfigProxy(enabled)
     module = SimpleNamespace(
         name="mcp",
-        _services=SimpleNamespace(config=SimpleNamespace(
-            proxy_for=lambda name: cfg)),
         _routes_registered=True,
+        _custom_routes=["/mcp/old"],
+        _open_documents_endpoints=False,
+        _services=SimpleNamespace(
+            http_routes=SimpleNamespace(remove=lambda *_a: None),
+            config=SimpleNamespace(proxy_for=lambda _name: cfg)),
         _register_routes=lambda services: events.append("register_routes"),
         _unregister_routes=lambda services: events.append("unregister_routes"),
-        _unregister_custom_endpoints=lambda services: events.append(
-            "unregister_custom"),
         _register_custom_endpoints=lambda services: events.append(
             "register_custom"),
     )
@@ -45,13 +46,13 @@ def test_batch_from_options_refreshes_custom_endpoints():
         module,
         changes=[{"key": "mcp.custom_endpoints", "value": "[]",
                   "old_value": None}])
-    assert events == ["unregister_custom", "register_custom"]
+    assert events == ["register_custom"]
 
 
 def test_single_key_still_refreshes_custom_endpoints():
     module, events = _module()
     MCPModule._on_config_changed(module, key="mcp.custom_endpoints")
-    assert events == ["unregister_custom", "register_custom"]
+    assert events == ["register_custom"]
 
 
 def test_other_module_batch_is_ignored():

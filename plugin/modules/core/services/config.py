@@ -92,7 +92,8 @@ class ConfigService(ServiceBase):
         """Set a config value in the LO registry and emit config:changed."""
         self._check_write_access(key, caller_module)
         old_value = self.get(key)
-        self._registry_write(key, value)
+        if not self._registry_write(key, value):
+            raise RuntimeError("Failed to write config key: %s" % key)
 
         if self._events and value != old_value:
             self._events.emit(
@@ -118,7 +119,8 @@ class ConfigService(ServiceBase):
                 (field_name, key, new_value))
 
         for nodepath, fields in by_node.items():
-            self._registry_write_node(nodepath, fields)
+            if not self._registry_write_node(nodepath, fields):
+                raise RuntimeError("Failed to write config node: %s" % nodepath)
 
         # Compute diffs for event
         diffs = []
@@ -144,7 +146,8 @@ class ConfigService(ServiceBase):
         self._check_write_access(key, caller_module)
         default = self._defaults.get(key)
         if default is not None:
-            self._registry_write(key, default)
+            if not self._registry_write(key, default):
+                raise RuntimeError("Failed to reset config key: %s" % key)
 
     # ── Reset all keys to defaults ────────────────────────────────────
 
@@ -170,7 +173,7 @@ class ConfigService(ServiceBase):
                 snapshot[key] = current
         return snapshot
 
-    def reset_defaults(self):
+    def reset_defaults(self, snapshot=None):
         """Write every changed Nelson key back to its manifest default.
 
         All writes go through the LO configuration registry update
@@ -180,7 +183,7 @@ class ConfigService(ServiceBase):
         changed keys (``pending_reset()`` before applying), or ``{}``
         when nothing was off-default.
         """
-        snapshot = self.pending_reset()
+        snapshot = self.pending_reset() if snapshot is None else dict(snapshot)
         if not snapshot:
             return {}
         writes, removals = {}, []
@@ -190,7 +193,8 @@ class ConfigService(ServiceBase):
             else:
                 writes[key] = self._defaults[key]
         for key in removals:
-            self._registry_remove(key)
+            if not self._registry_remove(key):
+                raise RuntimeError("Failed to reset config key: %s" % key)
         if writes:
             self.set_batch(writes, old_values=snapshot)
         if removals:
@@ -379,8 +383,8 @@ class ConfigService(ServiceBase):
             return False
         try:
             nodepath, field_name = self._registry_nodepath(key)
-            self._registry_write_node(nodepath, [(field_name, key, value)])
-            return True
+            return self._registry_write_node(
+                nodepath, [(field_name, key, value)])
         except Exception:
             log.exception("Failed to write registry: %s = %r", key, value)
             return False
@@ -395,10 +399,10 @@ class ConfigService(ServiceBase):
         if self._store is not None:
             for _field_name, full_key, value in fields:
                 self._store[full_key] = value
-            return
+            return True
         ctx = get_ctx()
         if not ctx:
-            return
+            return False
         try:
             from com.sun.star.beans import PropertyValue
             provider = ctx.ServiceManager.createInstanceWithContext(
@@ -411,8 +415,10 @@ class ConfigService(ServiceBase):
                 log.debug("Registry set: %s = %r (path=%s)", full_key, value, nodepath)
             update.commitChanges()
             log.debug("Registry commit: %s (%d fields)", nodepath, len(fields))
+            return True
         except Exception:
             log.exception("Failed to write registry node: %s", nodepath)
+            return False
 
     def _coerce_registry_value(self, val, schema):
         """Coerce LO registry value to the expected Python type."""

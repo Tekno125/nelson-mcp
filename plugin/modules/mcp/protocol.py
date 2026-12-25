@@ -620,6 +620,15 @@ class MCPProtocolHandler:
         svc_registry = self.services
         doc_svc = svc_registry.document
 
+        # Reject unknown names before document lookup: otherwise callers with
+        # no open document get a misleading no_document response, while calls
+        # with a document leak ToolRegistry's KeyError as an internal error.
+        tool = registry.get(tool_name)
+        if tool is None:
+            return _tool_error(
+                "unknown_tool", "Unknown tool: %s" % tool_name,
+                retryable=False)
+
         # Extract _document meta-parameter (not passed to tool)
         doc_uri = arguments.pop("_document", None)
 
@@ -646,7 +655,6 @@ class MCPProtocolHandler:
         # Check if tool requires an open document (resolve aliases, else a
         # tool called by a former name looks unknown and is wrongly treated
         # as requiring a document).
-        tool = registry.get(tool_name)
         if doc is None and (tool is None or tool.requires_doc):
             open_docs = _count_open_documents(doc_svc)
             if open_docs:

@@ -40,6 +40,27 @@ class TestSubscribeEmit:
         bus.emit("a")
         assert received == ["a"]
 
+    def test_subscriber_added_during_emit_runs_next_time(self):
+        bus = EventBus()
+        received = []
+        added = False
+
+        def late(**_kw):
+            received.append("late")
+
+        def first(**_kw):
+            nonlocal added
+            received.append("first")
+            if not added:
+                added = True
+                bus.subscribe("evt", late)
+
+        bus.subscribe("evt", first)
+        bus.emit("evt")
+        assert received == ["first"]
+        bus.emit("evt")
+        assert received == ["first", "first", "late"]
+
 
 class TestUnsubscribe:
     def test_unsubscribe_removes_callback(self):
@@ -59,6 +80,24 @@ class TestUnsubscribe:
         bus = EventBus()
         bus.subscribe("evt", lambda **kw: None)
         bus.unsubscribe("evt", lambda **kw: None)  # different lambda, no error
+
+    def test_unsubscribe_during_emit_applies_next_time(self):
+        bus = EventBus()
+        received = []
+
+        def second(**_kw):
+            received.append("second")
+
+        def first(**_kw):
+            received.append("first")
+            bus.unsubscribe("evt", second)
+
+        bus.subscribe("evt", first)
+        bus.subscribe("evt", second)
+        bus.emit("evt")
+        assert received == ["first", "second"]
+        bus.emit("evt")
+        assert received == ["first", "second", "first"]
 
 
 class TestExceptionHandling:

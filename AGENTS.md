@@ -591,3 +591,7 @@ while comps.hasMoreElements():
 
 `mcp__lo-wbox__nelson_log` reads the correct path. Empty log = `main.py` never
 loaded = extension not installed (`make check-ext`).
+
+## E4 confirmed fixes (25 Dec 2026)
+
+Unknown MCP tool calls now return a structured `unknown_tool` error before document lookup. Config writes and resets report registry failures instead of emitting success diffs; reset uses the exact snapshot written to backup, and backup files are created exclusively with collision-resistant names. EventBus emits over a stable subscriber snapshot. Failed AsyncCallback initialization remains retryable. Custom MCP endpoint refresh registers replacements before removing stale routes to avoid a temporary 404. Regression tests: full pytest **679 passed**. Local `build_local.py` built and verified a 401-entry `build/nelson.oxt`; targeted headless smoke `unknown tool error` + `open documents endpoint` passed **3/3**, including clean log and same-path refresh/removal. B4 unmapped spans remains unproven. See `dev/bugs/audit-2026-12-22.md`.

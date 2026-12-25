@@ -55,6 +55,26 @@ class HttpRouteRegistry:
         log.debug("Route registered: %s %s (raw=%s, main_thread=%s)",
                   method, path, raw, main_thread)
 
+    def add_many(self, routes):
+        """Atomically publish a group of routes to the dispatch dictionary.
+
+        Each item is ``(method, path, handler, raw, main_thread)``. Building
+        the replacement mapping first means readers see the old endpoint or
+        the complete new method set, never a partially registered endpoint.
+        """
+        replacements = {}
+        for method, path, handler, raw, main_thread in routes:
+            key = (method.upper(), path)
+            if key in self._routes:
+                log.warning("Route %s %s already registered — overwriting",
+                            method, path)
+            replacements[key] = Route(handler=handler, raw=raw,
+                                      main_thread=main_thread)
+        self._routes.update(replacements)
+        for method, path, handler, raw, main_thread in routes:
+            log.debug("Route registered: %s %s (raw=%s, main_thread=%s)",
+                      method, path, raw, main_thread)
+
     def remove(self, method, path):
         """Unregister a route."""
         key = (method.upper(), path)

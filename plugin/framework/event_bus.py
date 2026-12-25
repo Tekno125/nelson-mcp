@@ -69,15 +69,17 @@ class EventBus:
 
         Exceptions in subscribers are logged and swallowed.
         """
-        subs = self._subscribers.get(event)
+        # Callbacks may subscribe/unsubscribe while running. A snapshot gives
+        # one emit a stable subscriber set; changes apply to the next emit.
+        subs = tuple(self._subscribers.get(event, ()))
         if not subs:
             return
 
-        dead: List[int] = []
-        for i, (cb, is_weak) in enumerate(subs):
+        dead = []
+        for cb, is_weak in subs:
             resolved = self._resolve(cb, is_weak)
             if resolved is None:
-                dead.append(i)
+                dead.append(cb)
                 continue
             try:
                 resolved(**data)
@@ -86,8 +88,11 @@ class EventBus:
 
         # Clean up dead weakrefs
         if dead:
-            for i in reversed(dead):
-                subs.pop(i)
+            dead_refs = set(dead)
+            current = self._subscribers.get(event, [])
+            self._subscribers[event] = [
+                (cb, is_weak) for cb, is_weak in current
+                if cb not in dead_refs]
 
     def _resolve(self, cb: Any, is_weak: bool) -> Optional[Callable[..., Any]]:
         if is_weak:

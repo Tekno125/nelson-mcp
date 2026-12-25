@@ -27,6 +27,10 @@ class FakeRoutes:
     def add(self, method, path, handler, raw=False):
         self.added.append((method, path, handler))
 
+    def add_many(self, routes):
+        self.added.extend((method, path, handler)
+                          for method, path, handler, _raw, _main in routes)
+
     def remove(self, method, path):
         pass
 
@@ -185,6 +189,12 @@ def test_half_registered_entry_is_rolled_back():
                 raise RuntimeError("boom")
             super().add(method, path, handler, raw=raw)
 
+        def add_many(self, route_group):
+            if any(path == "/mcp/boom" and method == "GET"
+                   for method, path, *_rest in route_group):
+                raise RuntimeError("boom")
+            super().add_many(route_group)
+
         def remove(self, method, path):
             self.removed.append((method, path))
             self.added = [a for a in self.added
@@ -199,7 +209,7 @@ def test_half_registered_entry_is_rolled_back():
         ALL_ENTRY,
     ], routes)
     MCPModule._register_custom_endpoints(module, services)
-    assert ("POST", "/mcp/boom") in routes.removed
+    assert ("POST", "/mcp/boom") not in routes.removed
     assert all(path != "/mcp/boom" for _m, path in routes.paths())
     assert module._custom_routes == ["/mcp/all"]
     # The failed entry's open_documents flag must not leak into state.
@@ -218,3 +228,20 @@ def test_write_reset_backup_saves_changed_values_as_json(tmp_path):
     assert saved.suffix == ".json"
     assert json.loads(saved.read_text(encoding="utf-8")) == {
         "mcp.custom_endpoints": "[]", "mcp.port": 9000}
+
+
+def test_write_reset_backup_never_overwrites_existing_file(tmp_path, monkeypatch):
+    from datetime import datetime
+    import plugin.modules.mcp as mcp_module
+
+    class FixedDateTime:
+        @classmethod
+        def now(cls):
+            return datetime(2026, 12, 25, 12, 0, 0)
+
+    monkeypatch.setattr(mcp_module, "datetime", FixedDateTime)
+    first = _write_reset_backup({"mcp.port": 9000}, str(tmp_path))
+    second = _write_reset_backup({"mcp.port": 9001}, str(tmp_path))
+    assert first != second
+    assert json.loads(pathlib.Path(first).read_text()) == {"mcp.port": 9000}
+    assert json.loads(pathlib.Path(second).read_text()) == {"mcp.port": 9001}

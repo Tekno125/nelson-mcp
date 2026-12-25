@@ -31,3 +31,5 @@ Masih terbuka di `fork-validation-gaps.md`:
 
 `deadlock-2026-09-16-*.bt.txt` dan `crash-2026-09-16-ispasteallowed.bt.txt`
 adalah dumps thread dari kejadian di atas. Bukan catatan ringkas.
+
+Evaluasi dan perbaikan E4: B8a, B8b, B8c, EventBus subscribe/unsubscribe, B10, dan jendela 404 route registry sudah diperbaiki; 679 pytest lulus, build lokal terverifikasi, targeted headless smoke 3/3 lulus. B4 unmapped spans tetap belum terbukti. Detail di [`audit-2026-12-22.md`](audit-2026-12-22.md).

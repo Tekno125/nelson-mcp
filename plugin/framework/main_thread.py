@@ -87,6 +87,10 @@ def _get_async_callback():
                 "AsyncCallback unavailable (%s) — UNO calls will run "
                 "in the HTTP thread (legacy behaviour)", exc)
             _async_callback_service = None
+            _callback_instance = None
+            # A service manager can become ready later during startup. Leave
+            # the cache retryable after a failed attempt.
+            return None
         _initialized = True
         return _async_callback_service
 
