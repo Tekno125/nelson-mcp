@@ -410,18 +410,21 @@ def insert_content_at_position(model, ctx, content, position,
         elif position == "end":
             cursor.gotoEnd(False)
         elif position == "selection":
-            try:
-                controller = model.getCurrentController()
-                sel = controller.getSelection()
-                if sel and sel.getCount() > 0:
-                    rng = sel.getByIndex(0)
-                    rng.setString("")
-                    cursor.gotoRange(rng.getStart(), False)
-                else:
-                    vc = controller.getViewCursor()
-                    cursor.gotoRange(vc.getStart(), False)
-            except Exception:
-                cursor.gotoEnd(False)
+            # Insert through a cursor in the selection's own text: a
+            # body cursor cannot gotoRange() into a table cell, and
+            # the old fallback (delete the selection, then gotoEnd)
+            # silently inserted at the document end instead. The
+            # insertion cursor is created before anything is deleted,
+            # so a resolution failure errors before any mutation.
+            controller = model.getCurrentController()
+            sel = controller.getSelection()
+            if sel and sel.getCount() > 0:
+                rng = sel.getByIndex(0)
+                cursor = rng.getText().createTextCursorByRange(rng.getStart())
+                rng.setString("")
+            else:
+                vc = controller.getViewCursor()
+                cursor = vc.getText().createTextCursorByRange(vc.getStart())
         else:
             raise ValueError("Unknown position: %s" % position)
 

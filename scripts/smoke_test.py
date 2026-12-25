@@ -2420,6 +2420,62 @@ def check_table_slot_is_not_a_paragraph(h):
     return "table slots return not_a_paragraph instead of a UNO traceback"
 
 
+def check_selection_in_table_cell(h):
+    """A selection inside a table cell reads and writes in that cell.
+
+    The view selection is placed from outside Nelson (over UNO): a
+    body cursor cannot gotoRange() into a cell, so measuring the
+    selection through the body used to collapse it to (0, 0), and
+    applying at the selection deleted the cell text but inserted
+    the new content at the document end instead.
+    """
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<p>before</p>"
+        "<table><tr><td>SELECTME</td><td>OTHER</td></tr></table>"
+        "<p>after</p>"))
+    listed = h.call("table_list")
+    if not listed.get("tables"):
+        raise Fail("no table was created: %s" % listed)
+    name = listed["tables"][0]["name"]
+    selected = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "x=t.getCellByName('A1').getText()\n"
+        "c=x.createTextCursor(); c.gotoStart(False); c.goRight(8, True)\n"
+        "d.getCurrentController().select(c)\n"
+        "print(json.dumps(c.getString()))\n" % name)
+    if selected is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    if selected != "SELECTME":
+        raise Fail("harness could not select the cell text: %r" % selected)
+
+    part = h.call("text_get_range", scope="selection", format="markdown")
+    if "SELECTME" not in part.get("content", ""):
+        raise Fail("selection read missed the cell text: %s" % part)
+    if "OTHER" in part.get("content", ""):
+        raise Fail("selection read included the neighbour cell: %s" % part)
+
+    h.call("text_apply_range", target="selection", content="SELMOD")
+    cells = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps({n:t.getCellByName(n).getString()"
+        " for n in t.getCellNames()}))\n" % name)
+    if cells is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    # insertDocumentFromURL leaves a trailing paragraph break, as it
+    # always has for selection inserts; the cell text is SELMOD.
+    if cells.get("A1", "").strip() != "SELMOD" or cells.get("B1") != "OTHER":
+        raise Fail("selection write landed wrong: %s" % cells)
+    text = [p["text"] for p in
+            h.call("text_read", start_index=0, count=6)["paragraphs"]]
+    if text[-1] == "SELMOD" or "SELMOD" in text:
+        raise Fail("selection write fell back to a body paragraph: %r" % text)
+    return "cell selection reads and writes in its own cell"
+
+
 def check_clone_atomicity_and_heading_table(h):
     """Clone formatting is atomic; heading clone refuses a table block.
 
@@ -4058,6 +4114,7 @@ CHECKS = [
     ("table size optimize (#2.7)", check_table_size),
     ("direct character formatting (#2.11)", check_char_format),
     ("clone atomicity and heading table", check_clone_atomicity_and_heading_table),
+    ("selection in table cell", check_selection_in_table_cell),
     ("review changes (#2636)", check_review_changes),
     ("change author (#2636)", check_change_author),
     ("formula fill (#2633)", check_formula_fill),

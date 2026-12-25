@@ -47,7 +47,15 @@ def get_selection_range(model):
     """Return ``(start_offset, end_offset)`` character positions of the
     current selection (or cursor insertion point).
 
-    Returns ``(0, 0)`` on error or when no text range is available.
+    Offsets are document-wide, the same coordinates text_find
+    reports: a selection inside a table cell is mapped through
+    body_offset(), because a body cursor cannot gotoRange() into a
+    cell (it raises, which used to collapse every cell selection to
+    a silent ``(0, 0)``).
+
+    Returns ``(0, 0)`` only when no selection/cursor range is
+    available or the points cannot be resolved at all (e.g. a
+    selection inside a frame, which document offsets cannot name).
     """
     try:
         sel = model.getCurrentController().getSelection()
@@ -60,16 +68,9 @@ def get_selection_range(model):
             return (0, 0)
 
         text = model.getText()
-        cursor = text.createTextCursor()
-        cursor.gotoStart(False)
-        cursor.gotoRange(rng.getStart(), True)
-        start_offset = len(cursor.getString())
-
-        cursor.gotoStart(False)
-        cursor.gotoRange(rng.getEnd(), True)
-        end_offset = len(cursor.getString())
-
-        return (start_offset, end_offset)
+        layout = body_offsets(text)
+        return (body_offset(text, rng.getStart(), layout),
+                body_offset(text, rng.getEnd(), layout))
     except Exception:
         log.debug("get_selection_range: failed", exc_info=True)
         return (0, 0)

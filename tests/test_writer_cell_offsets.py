@@ -3,6 +3,7 @@
 
 """Cell counting and span arithmetic used by document-wide text_find offsets."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -182,6 +183,32 @@ def test_position_at_end_in_the_break_gap_after_a_cell_stays_in_that_cell():
     with patch.object(ops, "_cell_point", return_value="cell-point") as point:
         assert ops.position_at(Body(), layout, 28, at_end=True) == "cell-point"
     point.assert_called_once_with(span_a, 28, True)
+
+
+def test_get_selection_range_maps_cell_points_via_body_offset():
+    # A body cursor cannot gotoRange() into a cell; measuring via
+    # body_offset (the text_find mapping) is what makes a cell
+    # selection resolve at all instead of collapsing to (0, 0).
+    offsets = {"start-point": 21, "end-point": 28}
+    rng = SimpleNamespace(getStart=lambda: "start-point",
+                          getEnd=lambda: "end-point")
+    sel = SimpleNamespace(getCount=lambda: 1, getByIndex=lambda i: rng)
+    model = SimpleNamespace(
+        getCurrentController=lambda: SimpleNamespace(getSelection=lambda: sel),
+        getText=lambda: "body-text")
+    with patch.object(ops, "body_offsets", return_value=["layout"]) as offs, \
+            patch.object(ops, "body_offset",
+                         side_effect=lambda text, point, layout=None:
+                         offsets[point]) as measure:
+        assert ops.get_selection_range(model) == (21, 28)
+    offs.assert_called_once_with("body-text")
+    assert measure.call_args_list[0].args[2] == ["layout"]
+
+
+def test_get_selection_range_still_falls_back_without_a_controller():
+    model = SimpleNamespace(
+        getCurrentController=lambda: (_ for _ in ()).throw(RuntimeError("x")))
+    assert ops.get_selection_range(model) == (0, 0)
 
 
 def test_break_width_is_measured_not_hardcoded():
