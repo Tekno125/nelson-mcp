@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import math
 
 log = logging.getLogger("nelson.writer")
 
@@ -76,6 +77,38 @@ CELL_TARGET_PARAMETERS = {
 
 def mm_to_hmm(value):
     return int(round(float(value) * 100))
+
+
+# NumberingStartValue storage (probed live 24 Des 2026): 0..32767 are
+# stored exactly, negatives collapse to the -1 "no restart" sentinel and
+# values >= 32768 come back as 1 -- so the user-facing range is 0..32767.
+NUMBERING_START_MAX = 32767
+
+
+def strict_int(value, label, minimum=None, maximum=None):
+    """An integer argument, or ValueError naming the field.
+
+    bool is refused even though it subclasses int, and floats/strings
+    are not coerced: the MCP schema already declares these fields
+    integer, so a non-int here means the caller is not following it.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("%s must be an integer." % label)
+    if minimum is not None and value < minimum:
+        raise ValueError("%s must be >= %d." % (label, minimum))
+    if maximum is not None and value > maximum:
+        raise ValueError("%s must be <= %d." % (label, maximum))
+    return value
+
+
+def strict_mm(value, label):
+    """A finite millimetre value as float, or ValueError naming the field."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("%s must be a number in mm." % label)
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("%s must be a finite number in mm." % label)
+    return result
 
 
 def hmm_to_mm(value):

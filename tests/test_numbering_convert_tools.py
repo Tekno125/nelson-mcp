@@ -224,6 +224,10 @@ def test_invalid_arguments_are_refused_before_any_edit():
         {"level": 10},
         {"level": "x"},
         {"start": 3, "continue_previous": True},
+        {"start": -5},
+        {"start": 32768},
+        {"start": True},
+        {"level": 1.9},
         {"paragraph_index": 9},
     ]
     for kwargs in cases:

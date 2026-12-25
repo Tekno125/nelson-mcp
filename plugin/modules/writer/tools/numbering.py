@@ -3,8 +3,9 @@
 
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
-    TARGET_PARAMETERS, available_numbering_styles, get_paragraph,
-    is_paragraph, read_numbering, resolve_numbering_style, target_indices)
+    NUMBERING_START_MAX, TARGET_PARAMETERS, available_numbering_styles,
+    get_paragraph, is_paragraph, read_numbering, resolve_numbering_style,
+    strict_int, target_indices)
 
 
 class TextNumbering(ToolBase):
@@ -81,16 +82,13 @@ class TextNumbering(ToolBase):
                 }
 
         try:
-            level = int(kwargs.get("level", 0))
+            level = strict_int(kwargs.get("level", 0), "level", 0, 9)
             start = kwargs.get("start")
             if start is not None:
-                start = int(start)
-        except (TypeError, ValueError):
+                start = strict_int(start, "start", 0, NUMBERING_START_MAX)
+        except ValueError as e:
             return {"status": "error", "retryable": False,
-                    "message": "level and start must be integers."}
-        if level < 0 or level > 9:
-            return {"status": "error",
-                    "message": "level must be between 0 and 9."}
+                    "message": str(e)}
         continue_previous = bool(kwargs.get("continue_previous", False))
         if start is not None and continue_previous:
             return {"status": "error", "retryable": False,

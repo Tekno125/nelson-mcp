@@ -5,8 +5,9 @@ import re
 
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
-    TARGET_PARAMETERS, available_numbering_styles, get_paragraph,
-    is_paragraph, read_numbering, resolve_numbering_style, target_indices)
+    NUMBERING_START_MAX, TARGET_PARAMETERS, available_numbering_styles,
+    get_paragraph, is_paragraph, read_numbering, resolve_numbering_style,
+    strict_int, target_indices)
 
 DEFAULT_PATTERN = r"^[0-9]+\.\s+"
 DEFAULT_STYLE = "Numbering 123"
@@ -140,14 +141,12 @@ class TextNumberingConvert(ToolBase):
                 available=available_numbering_styles(ctx.doc))
 
         try:
-            level = int(kwargs.get("level", 0))
+            level = strict_int(kwargs.get("level", 0), "level", 0, 9)
             start = kwargs.get("start")
             if start is not None:
-                start = int(start)
-        except (TypeError, ValueError):
-            return self._error("level and start must be integers.")
-        if level < 0 or level > 9:
-            return self._error("level must be between 0 and 9.")
+                start = strict_int(start, "start", 0, NUMBERING_START_MAX)
+        except ValueError as e:
+            return self._error(str(e))
         continue_previous = bool(kwargs.get("continue_previous", False))
         if start is not None and continue_previous:
             return self._error("start cannot be combined with "

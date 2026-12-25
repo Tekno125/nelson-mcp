@@ -1,6 +1,8 @@
 # Copyright 2026 Tekno125
 # SPDX-License-Identifier: Apache-2.0
 
+from types import SimpleNamespace
+
 from plugin.modules.writer import paragraph_support as s
 from plugin.modules.writer.tools import numbering as n
 from plugin.modules.writer.tools import paragraph as p
@@ -73,6 +75,37 @@ def test_target_indices():
     assert s.target_indices({"paragraph_indices": [1, 2]}) == [1, 2]
     assert s.target_indices({"locator": "bookmark:x"}, ctx) == [7]
     assert s.target_indices({}, ctx) is None
+
+
+def test_strict_int_and_mm_refuse_coercions():
+    import math as _math
+
+    import pytest
+    assert s.strict_int(3, "count", 0, 9) == 3
+    for bad in (True, 1.9, 3.0, "3", None):
+        with pytest.raises(ValueError):
+            s.strict_int(bad, "count")
+    with pytest.raises(ValueError):
+        s.strict_int(-1, "count", 0)
+    with pytest.raises(ValueError):
+        s.strict_int(10, "count", None, 9)
+    assert s.strict_mm(2, "indent") == 2.0
+    assert s.strict_mm(2.5, "indent") == 2.5
+    for bad in (True, "2.5", _math.nan, _math.inf, None):
+        with pytest.raises(ValueError):
+            s.strict_mm(bad, "indent")
+
+
+def test_numbering_start_bounds_are_the_probed_uno_range():
+    # Probed live: 0 and 32767 store exactly, >= 32768 comes back as 1
+    # and negatives collapse to the -1 sentinel, so both ends refuse.
+    ctx = SimpleNamespace(doc=FakeDoc(["Numbering 123"]), services=FakeServices())
+    for kwargs in ({"start": -5}, {"start": 32768}, {"start": True},
+                   {"start": 1.9}, {"level": True}, {"level": 10}):
+        result = n.TextNumbering().execute(
+            ctx, action="apply", paragraph_index=0, **kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["retryable"] is False
 
 
 def test_millimetre_conversion():
