@@ -3106,7 +3106,11 @@ def check_paragraph_cell(h):
             ({"table": name, "cell": "Z9"}, "Cell"),
             ({"table": name, "cell": "B1", "cell_paragraph": 9}, "out of range"),
             ({"table": name, "cell": "B1", "paragraph_index": 0},
-             "cannot be combined")):
+             "cannot be combined"),
+            ({"paragraph_index": 0, "indent": {"befor_text": 5}},
+             "unknown field"),
+            ({"paragraph_index": 0, "indent": {"automatic": "false"}},
+             "boolean")):
         refused = h.call("text_paragraph", **bad)
         if refused.get("status") == "ok" or word not in json.dumps(refused):
             raise Fail("a bad cell target was not refused: %s" % refused)
@@ -3168,6 +3172,36 @@ def check_table_get_vertical(h):
     bad = h.call("table_set", table_name=name, vertical="middle")
     if bad.get("status") == "ok" or "vertical" not in json.dumps(bad):
         raise Fail("an invalid vertical alignment was not refused: %s" % bad)
+
+    # Invalid table_set fields are refused before anything is applied:
+    # width/backcolor read back over UNO must be exactly as before.
+    layout_before = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps([t.getPropertyValue('Width'),"
+        " t.getPropertyValue('BackColor')]))\n" % name)
+    if layout_before is None:
+        return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    for invalid in ({"width_mm": 150, "bg_color": "rebeccapurple"},
+                    {"column_widths": [-1, 2]},
+                    {"column_widths": [0, 0]},
+                    {"equal_columns": True, "column_widths": [1, 1]},
+                    {"header_rows": -1},
+                    {"width_mm": -5}):
+        refused = h.call("table_set", table_name=name, **invalid)
+        if (refused.get("status") != "error"
+                or refused.get("code") != "invalid_params"
+                or refused.get("retryable") is not False):
+            raise Fail("invalid table_set %s was not refused: %s"
+                       % (invalid, refused))
+    layout_after = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps([t.getPropertyValue('Width'),"
+        " t.getPropertyValue('BackColor')]))\n" % name)
+    if layout_after != layout_before:
+        raise Fail("a refused table_set still mutated the table: %s -> %s"
+                   % (layout_before, layout_after))
 
     h.call("table_set", table_name=name, vertical="bottom")
     again = h.uno_run(query)
@@ -3267,11 +3301,23 @@ def check_table_structure_position(h):
              "position": "before"},
             {"action": "add", "axis": "rows", "position": "above"},
             {"action": "delete", "axis": "rows", "at_index": 0,
+             "position": "below"},
+            {"action": "add", "axis": "rows", "count": 0},
+            {"action": "add", "axis": "rows", "count": -1},
+            {"action": "add", "axis": "rows", "at_index": -1,
              "position": "below"}):
         refused = h.call("table_structure", table_name=name, **bad)
         if (refused.get("status") == "ok"
                 or refused.get("retryable") is not False):
             raise Fail("an invalid position was accepted: %s" % refused)
+    counts = h.uno_run(
+        FIND_WRITER_DOC +
+        "t=d.getTextTables().getByName(%r)\n"
+        "print(json.dumps([t.getRows().getCount(), "
+        "t.getColumns().getCount()]))\n" % name)
+    if counts != [3, 3]:
+        raise Fail("a refused structure change still mutated the table: "
+                   "UNO saw %s rows/columns, expected [3, 3]" % counts)
     return "row below, column after A1; 3x3 seen by UNO; bad combinations refused"
 
 
