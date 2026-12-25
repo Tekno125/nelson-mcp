@@ -11,6 +11,7 @@ Deterministic interleavings (events/barriers, no timing luck):
 - a dead serve loop must free its socket for the next start.
 """
 
+import io
 import threading
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,8 +19,10 @@ from unittest.mock import patch
 import pytest
 
 from plugin.framework import http_server as hs
+from plugin.framework.http_routes import HttpRouteRegistry
 from plugin.modules.http import HttpModule
 from plugin.modules.http import ssl_certs
+from plugin.modules.mcp import MCPModule
 
 
 class Cfg:
@@ -203,3 +206,59 @@ def test_dead_serve_loop_frees_its_socket():
     srv._run()
     assert srv._running is False
     assert dying.closed is True
+
+
+class _FakeHandler:
+    def __init__(self, headers, body):
+        self.headers = headers
+        self.rfile = io.BytesIO(body)
+        self.wfile = io.BytesIO()
+        self.sent = []
+
+    def send_response(self, code):
+        self.sent.append(code)
+
+    def send_header(self, *_a):
+        pass
+
+    def end_headers(self):
+        pass
+
+
+def test_read_json_body_rejects_bad_content_length_without_reading():
+    for cl in ("abc", "-5", str(hs.MAX_BODY_BYTES + 1)):
+        handler = _FakeHandler({"Content-Length": cl}, b'{"a": 1}')
+        assert hs.read_json_body(handler) is None
+        assert handler.sent == [400]
+        assert handler.rfile.tell() == 0
+
+
+def test_read_json_body_rejects_non_utf8_and_parses_valid():
+    handler = _FakeHandler({"Content-Length": "3"}, b"\xff\xfe\x00")
+    assert hs.read_json_body(handler) is None
+    assert handler.sent == [400]
+
+    body = b'{"a": 1}'
+    handler = _FakeHandler({"Content-Length": str(len(body))}, body)
+    assert hs.read_json_body(handler) == {"a": 1}
+    assert handler.sent == []
+
+
+def test_unregistering_mcp_restores_the_plain_health_route():
+    routes = HttpRouteRegistry()
+    routes.add("GET", "/health", hs.plain_health)
+    # MCP takes /health over while registered (see _register_routes).
+    routes.remove("GET", "/health")
+    routes.add("GET", "/health", lambda *a: None, raw=True)
+
+    module = SimpleNamespace(
+        _custom_routes=[], _routes_registered=True, _protocol=object(),
+        _unregister_custom_endpoints=lambda services: None)
+    MCPModule._unregister_routes(
+        module, SimpleNamespace(http_routes=routes))
+
+    route = routes.match("GET", "/health")
+    assert route is not None
+    assert route.handler is hs.plain_health
+    status, data = hs.plain_health(None, None, None)
+    assert status == 200 and data["status"] == "healthy"

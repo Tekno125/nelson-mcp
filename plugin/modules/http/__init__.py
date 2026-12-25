@@ -306,12 +306,8 @@ class HttpModule(ModuleBase):
     # ---- Built-in route handlers ----
 
     def _handle_health(self, body, headers, query):
-        from plugin.version import EXTENSION_VERSION
-        return (200, {
-            "status": "healthy",
-            "server": "Nelson",
-            "version": EXTENSION_VERSION,
-        })
+        from plugin.framework.http_server import plain_health
+        return plain_health(body, headers, query)
 
     def _handle_info(self, body, headers, query):
         from plugin.version import EXTENSION_VERSION

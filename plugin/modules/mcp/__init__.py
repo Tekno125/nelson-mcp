@@ -502,6 +502,10 @@ class MCPModule(ModuleBase):
             ("GET", "/health"), ("GET", "/api/tools"),
         ]:
             routes.remove(method, path)
+        # /health is the HTTP module's always-on probe: restore its
+        # plain handler so disabling MCP does not start 404ing it.
+        from plugin.framework.http_server import plain_health
+        routes.add("GET", "/health", plain_health)
         self._unregister_custom_endpoints(services)
         self._routes_registered = False
         self._protocol = None

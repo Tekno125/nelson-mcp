@@ -23,22 +23,56 @@ from urllib.parse import urlparse, parse_qs
 log = logging.getLogger("nelson.framework.http_server")
 
 
+#: Largest request body accepted: generous for whole-document writes,
+#: bounded so one request cannot force an unbounded allocation.
+MAX_BODY_BYTES = 32 * 1024 * 1024
+
+
 def read_json_body(handler):
     """Read and parse a JSON body from an HTTP request handler.
 
-    Returns the parsed dict, or None if the body is invalid JSON
-    (in which case a 400 response is already sent).
+    Returns the parsed dict, or None if the body is invalid (in which
+    case a 400 response is already sent). A malformed Content-Length,
+    a negative or oversized one, and non-UTF-8 bytes are all client
+    errors here, never exceptions escaping into the dispatcher (which
+    would answer 500 -- possibly after a raw handler already replied).
     """
-    content_length = int(handler.headers.get("Content-Length", 0))
+    try:
+        content_length = int(handler.headers.get("Content-Length", 0))
+    except (TypeError, ValueError):
+        send_json(handler, 400, {"error": "Invalid Content-Length"})
+        return None
+    if content_length < 0 or content_length > MAX_BODY_BYTES:
+        send_json(handler, 400, {"error": "Invalid Content-Length"})
+        return None
     if content_length == 0:
         return {}
-    raw = handler.rfile.read(content_length).decode("utf-8")
+    try:
+        raw = handler.rfile.read(content_length).decode("utf-8")
+    except UnicodeDecodeError:
+        send_json(handler, 400, {"error": "Request body is not valid UTF-8"})
+        return None
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
         log.warning("Invalid JSON body: %s", raw[:200])
         send_json(handler, 400, {"error": "Invalid JSON"})
         return None
+
+
+def plain_health(body, headers, query):
+    """The HTTP module's /health answer, for whoever owns the route.
+
+    The MCP module replaces /health with its richer handler while its
+    routes are registered and must restore this one when they are
+    removed, or the always-on probe starts 404ing.
+    """
+    from plugin.version import EXTENSION_VERSION
+    return (200, {
+        "status": "healthy",
+        "server": "Nelson",
+        "version": EXTENSION_VERSION,
+    })
 
 
 def send_json(handler, status, data):
@@ -274,7 +308,17 @@ class GenericRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(status, data)
         except Exception as e:
             log.error("%s %s error: %s", method, path, e, exc_info=True)
-            self._send_json(500, {"error": str(e)})
+            if getattr(self, "headers_sent", False):
+                # A raw handler already replied; a second response
+                # would corrupt the connection. The error is logged.
+                log.warning("%s %s failed after responding; not sending 500",
+                            method, path)
+                return
+            try:
+                self._send_json(500, {"error": str(e)})
+            except Exception:
+                log.debug("%s %s: could not send 500 either", method, path,
+                          exc_info=True)
 
     def _read_body(self):
         return read_json_body(self)
