@@ -91,20 +91,33 @@ def _update_progress(status, pass_num=0, total=0, indexed=0, current=""):
 
 def _statusbar_start(text, total):
     global _status_indicator
+    # The Desktop/frame/status-indicator objects are created on the
+    # main thread, like sb.start already was: this runs on the job
+    # thread, and UNO creation there is the off-main-thread hazard
+    # behind the #35/#37 deadlock class. Progress updates may arrive
+    # before the posted creation runs; they no-op while _status_indicator
+    # is still None, which is fine for a progress display.
+    def _create_and_start():
+        global _status_indicator
+        try:
+            from plugin.framework.uno_context import get_ctx
+            ctx = get_ctx()
+            if not ctx:
+                return
+            desktop = ctx.ServiceManager.createInstanceWithContext(
+                "com.sun.star.frame.Desktop", ctx)
+            frame = desktop.getCurrentFrame()
+            if frame is None:
+                return
+            sb = frame.createStatusIndicator()
+            _status_indicator = sb
+            sb.start(text, total)
+        except Exception:
+            pass
+
     try:
-        from plugin.framework.uno_context import get_ctx
         from plugin.framework.main_thread import post_to_main_thread
-        ctx = get_ctx()
-        if not ctx:
-            return
-        desktop = ctx.ServiceManager.createInstanceWithContext(
-            "com.sun.star.frame.Desktop", ctx)
-        frame = desktop.getCurrentFrame()
-        if frame is None:
-            return
-        sb = frame.createStatusIndicator()
-        _status_indicator = sb
-        post_to_main_thread(lambda: sb.start(text, total))
+        post_to_main_thread(_create_and_start)
     except Exception:
         pass
 

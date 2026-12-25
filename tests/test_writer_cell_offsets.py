@@ -211,6 +211,27 @@ def test_get_selection_range_still_falls_back_without_a_controller():
     assert ops.get_selection_range(model) == (0, 0)
 
 
+def test_find_paragraph_for_range_returns_minus_one_on_no_match():
+    # The ops version returning 0 attributed unmatched anchors to the
+    # first paragraph; the service version already used -1.
+    class _Anchor:
+        def getStart(self):
+            return "anchor"
+
+    class _Para:
+        def getStart(self):
+            return "para"
+
+        def getEnd(self):
+            return "para-end"
+
+    class _TextObj:
+        def compareRegionStarts(self, _a, _b):
+            return 1  # anchor is after every paragraph bound
+
+    assert ops.find_paragraph_for_range(_Anchor(), [_Para()], _TextObj()) == -1
+
+
 def test_break_width_is_measured_not_hardcoded():
     class Body:
         def createEnumeration(self):

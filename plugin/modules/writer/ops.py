@@ -22,7 +22,8 @@ def find_paragraph_for_range(anchor, para_ranges, text_obj):
     *text_obj* to locate the paragraph whose start/end brackets
     the anchor's start position.
 
-    Returns 0 if no match is found.
+    Returns -1 if no match is found (like DocumentService's version;
+    0 would silently attribute the range to the first paragraph).
     """
     try:
         match_start = anchor.getStart()
@@ -40,7 +41,7 @@ def find_paragraph_for_range(anchor, para_ranges, text_obj):
                 continue
     except Exception:
         log.debug("find_paragraph_for_range: failed", exc_info=True)
-    return 0
+    return -1
 
 
 def get_selection_range(model):
