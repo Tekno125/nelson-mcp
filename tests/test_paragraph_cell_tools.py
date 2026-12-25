@@ -195,3 +195,33 @@ def test_body_targets_still_work_unchanged():
     assert result["paragraphs"][0]["paragraph_index"] == 0
     assert "table" not in result["paragraphs"][0]
     assert doc.body[0].values["ParaLeftMargin"] == 1250
+
+
+def test_execute_refuses_unknown_nested_fields_without_applying():
+    doc = make_doc()
+    for kwargs in ({"indent": {"befor_text": 5}},
+                   {"spacing": {"above": 1, "sideways": 2}},
+                   {"line_spacing": {"mode": "proportional", "value": 120,
+                                     "bogus": True}}):
+        result = p.TextParagraph().execute(
+            FakeCtx(doc), paragraph_index=0, **kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["retryable"] is False
+        assert "unknown field" in result["message"]
+    assert doc.body[0].values == {"ParaLeftMargin": 0}
+
+
+def test_execute_refuses_non_boolean_flags_and_non_finite_lengths():
+    doc = make_doc()
+    for kwargs in ({"indent": {"automatic": "false"}},
+                   {"spacing": {"same_style_no_space": 1}},
+                   {"line_spacing": {"activate_page": "yes", "value": 12}},
+                   {"indent": {"before_text": "5"}},
+                   {"indent": {"before_text": float("nan")}},
+                   {"line_spacing": {"mode": "fixed", "value": float("inf")}}):
+        result = p.TextParagraph().execute(
+            FakeCtx(doc), paragraph_index=0, **kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["retryable"] is False, kwargs
+        assert result["message"]
+    assert doc.body[0].values == {"ParaLeftMargin": 0}

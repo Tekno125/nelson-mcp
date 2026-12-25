@@ -162,6 +162,31 @@ class TextParagraph(ToolBase):
             if not isinstance(group, dict):
                 return {"status": "error",
                         "message": "%s must be an object." % name}
+        # Unknown keys and non-boolean flags are refused here, before
+        # the per-target loop: length_fields runs inside a try there,
+        # but flag_fields does not, and a typo'd key used to report ok
+        # while changing nothing.
+        _allowed = {
+            "indent": {name for name, _prop in INDENT_FIELDS},
+            "spacing": {name for name, _prop in SPACING_FIELDS},
+            "line_spacing": {"mode", "value", "activate_page"},
+        }
+        _flags = (("indent", indent, "automatic"),
+                  ("spacing", spacing, "same_style_no_space"),
+                  ("line_spacing", line, "activate_page"))
+        for _name, _group in (("indent", indent), ("spacing", spacing),
+                              ("line_spacing", line)):
+            _unknown = sorted(set(_group) - _allowed[_name])
+            if _unknown:
+                return {"status": "error", "retryable": False,
+                        "message": "%s has unknown field(s): %s. Allowed: %s."
+                        % (_name, ", ".join(_unknown),
+                           ", ".join(sorted(_allowed[_name])))}
+        for _name, _group, _flag in _flags:
+            if _flag in _group and not isinstance(_group[_flag], bool):
+                return {"status": "error", "retryable": False,
+                        "message": "%s.%s must be a boolean."
+                        % (_name, _flag)}
         if action == "apply" and not (indent or spacing or line):
             return {"status": "error",
                     "message": "Provide at least one field in indent, "

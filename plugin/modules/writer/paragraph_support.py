@@ -321,10 +321,7 @@ def length_fields(group, fields):
     for name, prop in fields:
         if name not in group:
             continue
-        value = group[name]
-        if value is None or isinstance(value, bool):
-            raise ValueError("%s must be a number in mm." % name)
-        value = float(value)
+        value = strict_mm(group[name], name)
         if name != "first_line" and value < 0:
             raise ValueError("%s cannot be negative." % name)
         changes.append((prop, mm_to_hmm(value)))
@@ -335,7 +332,9 @@ def flag_fields(group, fields):
     changes = []
     for name, prop in fields:
         if name in group:
-            changes.append((prop, bool(group[name])))
+            if not isinstance(group[name], bool):
+                raise ValueError("%s must be a boolean." % name)
+            changes.append((prop, group[name]))
     return changes
 
 
@@ -357,24 +356,25 @@ def line_spacing_change(paragraph, group, struct_factory=None):
     else:
         # Without an explicit mode, a value-only update keeps the old
         # behaviour of overriding the current height.
-        if (isinstance(value, (int, float)) and not isinstance(value, bool)
-                and value < 0):
-            raise ValueError("line spacing value cannot be negative.")
+        if value is not None:
+            value = strict_mm(value, "line spacing value")
         if mode in PRESET_HEIGHTS and "value" not in group:
             height = PRESET_HEIGHTS[mode]
         elif mode == "proportional":
-            if value is None or isinstance(value, bool):
+            if value is None:
                 raise ValueError(
                     "proportional line spacing needs value in percent.")
-            height = int(round(float(value)))
+            height = int(round(value))
             if (height < MIN_PROPORTIONAL_PERCENT
                     or height > MAX_PROPORTIONAL_PERCENT):
                 raise ValueError(
                     "proportional value must be between %d and %d."
                     % (MIN_PROPORTIONAL_PERCENT, MAX_PROPORTIONAL_PERCENT))
         else:
-            if value is None or isinstance(value, bool):
+            if value is None:
                 raise ValueError("%s line spacing needs value in mm." % mode)
+            if value < 0:
+                raise ValueError("line spacing value cannot be negative.")
             height = mm_to_hmm(value)
     if struct_factory is None:
         import uno
