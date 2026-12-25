@@ -3,6 +3,8 @@
 
 """Vertical cell alignment (table_set) and its reader (table_get)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from plugin.modules.writer.tools import table_get as g
@@ -23,6 +25,12 @@ class Cell:
 
     def getString(self):
         return self.props.get("text", "")
+
+    def setValue(self, value):
+        self.props["value"] = value
+
+    def setString(self, value):
+        self.props["text"] = value
 
     def getPropertySetInfo(self):
         return Info(self.props)
@@ -45,6 +53,9 @@ class Table:
 
     def getCellByName(self, name):
         return self.cells[name]
+
+    def getColumns(self):
+        return SimpleNamespace(getCount=lambda: 2)
 
     def getPropertySetInfo(self):
         return Info(self.props)
@@ -212,3 +223,84 @@ def test_table_get_unknown_table():
     got = g.TableGet().execute(Ctx(None), table_name="Missing")
     assert got["status"] == "error" and got["code"] == "table_not_found"
     assert got["retryable"] is False
+
+
+def _set_table(**kwargs):
+    cells = {n: Cell(VertOrient=0) for n in ("A1", "B1", "A2", "B2")}
+    table = Table(cells, cells, Width=10000)
+    result = t.SetTableProperties().execute(
+        Ctx(table), table_name="Table1", **kwargs)
+    return result, table
+
+
+def test_table_set_invalid_values_refused_without_applying():
+    # Width is valid in the first case: pre-validation must keep even
+    # that from being applied when a later field is invalid.
+    for kwargs in ({"width_mm": 120, "bg_color": "rebeccapurple"},
+                   {"bg_color": "#123"},
+                   {"bg_color": 123},
+                   {"width_mm": -5},
+                   {"width_mm": "120"},
+                   {"column_widths": [0, 0]},
+                   {"column_widths": [-1, 2]},
+                   {"column_widths": [1]},
+                   {"column_widths": "12"},
+                   {"equal_columns": True, "column_widths": [1, 1]},
+                   {"header_rows": -1},
+                   {"header_rows": True},
+                   {"alignment": "middle"},
+                   {"vertical": "middle"}):
+        result, table = _set_table(**kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["code"] == "invalid_params", kwargs
+        assert result["retryable"] is False
+        assert table.props == {"Width": 10000}, kwargs
+
+
+def test_table_set_valid_bg_and_width_apply():
+    result, table = _set_table(bg_color="#00FF00", width_mm=150)
+    assert result["status"] == "ok"
+    assert table.props["BackColor"] == 0x00FF00
+    assert table.props["Width"] == 15000
+
+
+def test_table_create_refuses_non_integer_dimensions():
+    ctx = SimpleNamespace(doc=object())
+    for kwargs in ({"rows": "3", "cols": 2}, {"rows": True, "cols": 2},
+                   {"rows": 1.9, "cols": 2}, {"rows": 0, "cols": 2},
+                   {"rows": 2, "cols": -1}):
+        result = t.CreateTable().execute(ctx, **kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["code"] == "invalid_params", kwargs
+
+
+def test_table_write_cell_refuses_null_and_non_finite():
+    cells = {"A1": Cell(text="old")}
+    table = Table(cells, cells)
+    for value in (None, True, "nan", "inf"):
+        result = t.WriteTableCell().execute(
+            Ctx(table), table_name="Table1", cell="A1", value=value)
+        assert result["status"] == "error", value
+        assert cells["A1"].props.get("text") == "old"
+        assert "value" not in cells["A1"].props
+    result = t.WriteTableCell().execute(
+        Ctx(table), table_name="Table1", cell="A1", value="42")
+    assert result["status"] == "ok"
+    assert cells["A1"].props["value"] == 42.0
+
+
+def test_table_write_row_refuses_bad_types_without_writing():
+    cells = {n: Cell(text="old") for n in ("A1", "B1", "A2", "B2")}
+    table = Table(cells, cells)
+    for kwargs in ({"row": 1.5, "values": ["x"]},
+                   {"row": 0, "values": "abc"},
+                   {"row": 0, "values": ["x", float("nan")]}):
+        result = t.WriteTableRow().execute(
+            Ctx(table), table_name="Table1", **kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["code"] == "invalid_params", kwargs
+        assert all(c.props.get("text") == "old" for c in cells.values())
+    result = t.WriteTableRow().execute(
+        Ctx(table), table_name="Table1", row=0, values=["x", "2"])
+    assert result["status"] == "ok"
+    assert result["cells_written"] == 2

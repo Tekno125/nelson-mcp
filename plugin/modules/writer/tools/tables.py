@@ -6,9 +6,11 @@
 """Writer table tools."""
 
 import logging
+import math
 import re
 
 from plugin.framework.tool_base import ToolBase
+from plugin.modules.writer.paragraph_support import strict_int, strict_mm
 
 log = logging.getLogger("nelson.writer")
 
@@ -163,10 +165,12 @@ class WriteTableCell(ToolBase):
     def execute(self, ctx, **kwargs):
         table_name = kwargs.get("table_name", "")
         cell_ref = kwargs.get("cell", "")
-        value = kwargs.get("value", "")
+        value = kwargs.get("value")
 
         if not table_name or not cell_ref:
             return {"status": "error", "message": "table_name and cell are required."}
+        if value is None or isinstance(value, bool):
+            return _invalid("value is required and must not be null.")
 
         doc = ctx.doc
         tables_sup = doc.getTextTables()
@@ -182,9 +186,13 @@ class WriteTableCell(ToolBase):
             }
 
         try:
-            cell_obj.setValue(float(value))
+            numeric = float(value)
         except (ValueError, TypeError):
             cell_obj.setString(str(value))
+        else:
+            if not math.isfinite(numeric):
+                return _invalid("value must be finite, got %r." % (value,))
+            cell_obj.setValue(numeric)
 
         return {
             "status": "ok",
@@ -244,10 +252,13 @@ class CreateTable(ToolBase):
     def execute(self, ctx, **kwargs):
         rows = kwargs.get("rows")
         cols = kwargs.get("cols")
-        if not rows or not cols:
+        if rows is None or cols is None:
             return {"status": "error", "message": "rows and cols are required."}
-        if rows < 1 or cols < 1:
-            return {"status": "error", "message": "rows and cols must be >= 1."}
+        try:
+            rows = strict_int(rows, "rows", 1)
+            cols = strict_int(cols, "cols", 1)
+        except ValueError as e:
+            return _invalid(str(e))
 
         paragraph_index = kwargs.get("paragraph_index")
         locator = kwargs.get("locator")
@@ -436,28 +447,76 @@ class SetTableProperties(ToolBase):
         table = tables_sup.getByName(table_name)
         updated = []
 
-        # Width
+        # Validate every field before applying any of them: applying
+        # width first and only then discovering a bad colour/widths
+        # left the table half-edited behind an error (or, worse, an ok
+        # that silently skipped the bad field).
+        align_map = {"left": 3, "center": 2, "right": 1, "full": 4, "none": 0}
         width_mm = kwargs.get("width_mm")
-        if width_mm is not None:
-            table.setPropertyValue("Width", int(width_mm * 100))
+        alignment = kwargs.get("alignment")
+        equal = kwargs.get("equal_columns", False)
+        custom_widths = kwargs.get("column_widths")
+        repeat = kwargs.get("repeat_header")
+        header_rows = kwargs.get("header_rows")
+        bg_color = kwargs.get("bg_color")
+        vertical = kwargs.get("vertical")
+        try:
+            width_hmm = None
+            if width_mm is not None:
+                width_hmm = int(round(strict_mm(width_mm, "width_mm") * 100))
+                if width_hmm <= 0:
+                    raise ValueError("width_mm must be > 0.")
+            if alignment is not None and alignment not in align_map:
+                raise ValueError(
+                    "alignment must be one of %s." % ", ".join(align_map))
+            if not isinstance(equal, bool):
+                raise ValueError("equal_columns must be a boolean.")
+            if repeat is not None and not isinstance(repeat, bool):
+                raise ValueError("repeat_header must be a boolean.")
+            widths = None
+            if custom_widths is not None:
+                if isinstance(custom_widths, (str, bytes)) or not isinstance(
+                        custom_widths, (list, tuple)):
+                    raise ValueError("column_widths must be a list of numbers.")
+                widths = [strict_mm(w, "column_widths entry")
+                          for w in custom_widths]
+                if any(w <= 0 for w in widths):
+                    raise ValueError("column_widths entries must be > 0.")
+                if equal:
+                    raise ValueError(
+                        "equal_columns and column_widths cannot be combined.")
+            if header_rows is not None:
+                header_rows = strict_int(header_rows, "header_rows", 0)
+            color_val = _parse_color(bg_color) if bg_color is not None else None
+            vertical_value = (
+                vertical_orient(vertical) if vertical is not None else None)
+        except ValueError as e:
+            return _invalid(str(e))
+
+        # Width
+        if width_hmm is not None:
+            try:
+                table.setPropertyValue("Width", width_hmm)
+            except Exception as e:
+                return _uno_failed("setting table width", e)
             updated.append("width")
 
         # Alignment
-        alignment = kwargs.get("alignment")
         if alignment is not None:
-            # HoriOrientation: 0=NONE, 1=RIGHT, 2=CENTER, 3=LEFT, 4=FULL
-            align_map = {"left": 3, "center": 2, "right": 1, "full": 4, "none": 0}
-            if alignment in align_map:
+            try:
                 table.setPropertyValue("HoriOrient", align_map[alignment])
-                updated.append("alignment")
+            except Exception as e:
+                return _uno_failed("setting table alignment", e)
+            updated.append("alignment")
 
         # Column widths (equal or custom ratios)
-        equal = kwargs.get("equal_columns", False)
-        custom_widths = kwargs.get("column_widths")
-
-        if equal or custom_widths:
+        if equal or widths is not None:
             try:
                 cols = table.getColumns().getCount()
+                if widths is not None and len(widths) != cols:
+                    return _invalid(
+                        "column_widths length (%d) != column count (%d)"
+                        % (len(widths), cols))
                 rel_sum = table.getPropertyValue("TableColumnRelativeSum")
                 seps = list(table.getPropertyValue("TableColumnSeparators"))
 
@@ -469,56 +528,52 @@ class SetTableProperties(ToolBase):
                         seps[i].Position = int(rel_sum * (i + 1) / cols)
                     table.setPropertyValue("TableColumnSeparators", tuple(seps))
                     updated.append("equal_columns")
-                elif custom_widths and len(custom_widths) == cols:
-                    # Custom ratios
-                    total = sum(custom_widths)
+                else:
+                    # Custom ratios (entries validated > 0 above)
+                    total = sum(widths)
                     cumulative = 0
                     for i in range(len(seps)):
-                        cumulative += custom_widths[i]
+                        cumulative += widths[i]
                         seps[i].Position = int(rel_sum * cumulative / total)
                     table.setPropertyValue("TableColumnSeparators", tuple(seps))
                     updated.append("column_widths")
-                elif custom_widths:
-                    return {
-                        "status": "error",
-                        "message": "column_widths length (%d) != column count (%d)" % (
-                            len(custom_widths), cols),
-                    }
             except Exception as e:
-                log.debug("table_set: column adjust failed: %s", e)
+                return _uno_failed("adjusting column widths", e)
 
         # Repeat header
-        repeat = kwargs.get("repeat_header")
         if repeat is not None:
-            table.setPropertyValue("RepeatHeadline", bool(repeat))
+            try:
+                table.setPropertyValue("RepeatHeadline", repeat)
+            except Exception as e:
+                return _uno_failed("setting repeat_header", e)
             updated.append("repeat_header")
 
-        header_rows = kwargs.get("header_rows")
         if header_rows is not None:
             try:
-                table.setPropertyValue("HeaderRowCount", int(header_rows))
-                updated.append("header_rows")
-            except Exception:
-                pass
+                table.setPropertyValue("HeaderRowCount", header_rows)
+            except Exception as e:
+                return _uno_failed("setting header_rows", e)
+            updated.append("header_rows")
 
         # Background color
-        bg_color = kwargs.get("bg_color")
-        if bg_color is not None:
-            color_val = _parse_color(bg_color)
-            if color_val is not None:
+        if color_val is not None:
+            try:
                 table.setPropertyValue("BackTransparent", False)
                 table.setPropertyValue("BackColor", color_val)
-                updated.append("bg_color")
+            except Exception as e:
+                return _uno_failed("setting bg_color", e)
+            updated.append("bg_color")
 
         # Vertical cell alignment
-        vertical = kwargs.get("vertical")
         vertical_cells = 0
         if vertical is not None:
-            value = vertical_orient(vertical)
-            for cell_name in table.getCellNames():
-                table.getCellByName(cell_name).setPropertyValue(
-                    "VertOrient", value)
-                vertical_cells += 1
+            try:
+                for cell_name in table.getCellNames():
+                    table.getCellByName(cell_name).setPropertyValue(
+                        "VertOrient", vertical_value)
+                    vertical_cells += 1
+            except Exception as e:
+                return _uno_failed("setting vertical alignment", e)
             updated.append("vertical")
 
         result = {"status": "ok", "table_name": table_name, "updated": updated}
@@ -612,6 +667,17 @@ class TableStructure(ToolBase):
         position = kwargs.get("position")
         cell = kwargs.get("cell")
 
+        if action not in ("add", "delete"):
+            return _invalid("action must be 'add' or 'delete'.")
+        if axis not in ("rows", "columns"):
+            return _invalid("axis must be 'rows' or 'columns'.")
+        try:
+            count = strict_int(count, "count", 1)
+            if at_index is not None:
+                at_index = strict_int(at_index, "at_index", 0)
+        except ValueError as e:
+            return _invalid(str(e))
+
         tables_sup = ctx.doc.getTextTables()
         if not tables_sup.hasByName(table_name):
             return {"status": "error",
@@ -643,7 +709,7 @@ class TableStructure(ToolBase):
             else:
                 target.removeByIndex(effective_index, count)
         except Exception as e:
-            return {"status": "error", "error": str(e)}
+            return _uno_failed("changing table %s" % axis, e)
 
         return {
             "status": "ok",
@@ -698,6 +764,18 @@ class WriteTableRow(ToolBase):
         row_idx = kwargs.get("row", 0)
         values = kwargs.get("values", [])
 
+        try:
+            row_idx = strict_int(row_idx, "row", 0)
+        except ValueError as e:
+            return _invalid(str(e))
+        if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple)):
+            return _invalid("values must be a list of cell values.")
+        # Refuse non-finite numbers before writing any cell, like a
+        # shorter "nan" silently becoming a numeric cell via float().
+        for val in values:
+            if isinstance(val, float) and not math.isfinite(val):
+                return _invalid("values must be finite, got %r." % (val,))
+
         doc = ctx.doc
         tables_sup = doc.getTextTables()
         if not tables_sup.hasByName(table_name):
@@ -715,9 +793,13 @@ class WriteTableRow(ToolBase):
         for name, val in zip(cells, values):
             cell_obj = table.getCellByName(name)
             try:
-                cell_obj.setValue(float(val))
+                numeric = float(val)
             except (ValueError, TypeError):
                 cell_obj.setString(str(val))
+            else:
+                if not math.isfinite(numeric):
+                    return _invalid("values must be finite, got %r." % (val,))
+                cell_obj.setValue(numeric)
             written += 1
 
         result = {
@@ -794,11 +876,15 @@ def structure_index(table, axis, at_index=None, cell=None, position=None):
 
     index = at_index
     if cell is not None:
+        if not isinstance(cell, str) or not cell.strip():
+            raise ValueError("cell must be a cell name like 'B2'.")
+        wanted = cell.strip().casefold()
         found = None
         for row_index, row in enumerate(group_cell_names(table.getCellNames())):
-            if cell not in row:
+            actual = next((n for n in row if n.casefold() == wanted), None)
+            if actual is None:
                 continue
-            found = row_index if axis == "rows" else row.index(cell)
+            found = row_index if axis == "rows" else row.index(actual)
             break
         if found is None:
             raise ValueError("Cell '%s' not found in the table." % cell)
@@ -835,20 +921,32 @@ def _irregular(rows):
 
 
 def _parse_color(color_str):
-    """Parse a color string (hex or name) to integer."""
-    if not color_str:
-        return None
-    color_str = color_str.strip().lower()
+    """Parse a colour name or #RRGGBB to an integer, or raise ValueError.
+
+    An unknown colour used to return None and table_set silently
+    skipped it while reporting ok; a mistyped colour must be an error.
+    """
+    if not isinstance(color_str, str) or not color_str.strip():
+        raise ValueError("bg_color must be a colour name or #RRGGBB.")
+    text = color_str.strip().lower()
     names = {
         "red": 0xFF0000, "green": 0x00FF00, "blue": 0x0000FF,
         "yellow": 0xFFFF00, "white": 0xFFFFFF, "black": 0x000000,
         "orange": 0xFF8C00, "gray": 0x808080,
     }
-    if color_str in names:
-        return names[color_str]
-    if color_str.startswith("#"):
-        try:
-            return int(color_str[1:], 16)
-        except ValueError:
-            return None
-    return None
+    if text in names:
+        return names[text]
+    if re.fullmatch(r"#[0-9a-f]{6}", text):
+        return int(text[1:], 16)
+    raise ValueError(
+        "bg_color %r is not a known colour name or #RRGGBB." % color_str)
+
+
+def _invalid(message):
+    return {"status": "error", "code": "invalid_params",
+            "message": message, "retryable": False}
+
+
+def _uno_failed(message, exc):
+    return {"status": "error", "code": "execution_error",
+            "message": "%s: %s" % (message, exc), "retryable": False}

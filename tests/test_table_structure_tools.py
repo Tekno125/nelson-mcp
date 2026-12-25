@@ -133,6 +133,42 @@ def test_delete_can_use_a_cell_and_position_is_refused():
     assert "only for adding" in result["message"]
 
 
+def test_count_and_at_index_are_strict_integers():
+    for kwargs in ({"count": 0}, {"count": -1}, {"count": True},
+                   {"count": 1.5}, {"count": "2"},
+                   {"at_index": -1, "position": "below"},
+                   {"at_index": True}):
+        table = Table()
+        result = run(table, action="add", axis="rows", **kwargs)
+        assert result["status"] == "error", kwargs
+        assert result["code"] == "invalid_params", kwargs
+        assert result["retryable"] is False
+        assert table.rows.calls == [] and table.columns.calls == []
+
+
+def test_cell_names_are_case_insensitive():
+    table = Table()
+    assert t.structure_index(table, "rows", cell="b2") == 1
+    assert t.structure_index(table, "columns", cell="b1") == 1
+    result = run(table, action="delete", axis="rows", cell="b2")
+    assert result["status"] == "ok"
+    assert table.rows.calls == [("remove", 1, 1)]
+
+
+def test_uno_failure_uses_the_structured_error_shape():
+    table = Table()
+
+    def boom(_index, _count):
+        raise RuntimeError("nope")
+
+    table.rows.insertByIndex = boom
+    result = run(table, action="add", axis="rows")
+    assert result["status"] == "error"
+    assert result["code"] == "execution_error"
+    assert result["retryable"] is False
+    assert "error" not in result
+
+
 def test_legacy_append_and_schema():
     table = Table()
     result = run(table, action="add", axis="rows")
