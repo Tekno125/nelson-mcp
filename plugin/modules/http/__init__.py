@@ -163,13 +163,22 @@ class HttpModule(ModuleBase):
             event_bus.emit("menu:update")
 
     def _stop_server(self):
-        if self._server:
-            self._server.stop()
-            self._server = None
-            event_bus = getattr(self._services, "events", None)
-            if event_bus:
-                event_bus.emit("http:server_stopped", reason="shutdown")
-                event_bus.emit("menu:update")
+        # Serialised with _start_server under the same lock: without it,
+        # a stop completing after a concurrent start nulled the handle
+        # to the new, running server (a phantom listener no toggle
+        # could reach), and a stop requested while a start was still
+        # binding saw no server yet and was silently ignored.
+        with self._start_lock:
+            server = self._server
+            if server is None:
+                return
+            server.stop()
+            if self._server is server:
+                self._server = None
+        event_bus = getattr(self._services, "events", None)
+        if event_bus:
+            event_bus.emit("http:server_stopped", reason="shutdown")
+            event_bus.emit("menu:update")
 
     def shutdown(self):
         self._stop_server()

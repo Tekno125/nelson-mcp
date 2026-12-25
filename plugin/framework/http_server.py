@@ -348,23 +348,34 @@ class HttpServer:
                 "documents. Set a token in Options > Nelson MCP > HTTP, or "
                 "bind to localhost." % (self.host, self.port))
 
+        self._server = self._bind()
+
+        try:
+            if self.use_ssl:
+                from plugin.modules.http.ssl_certs import ensure_certs, create_ssl_context
+                if self.ssl_cert and self.ssl_key:
+                    cert_path, key_path = self.ssl_cert, self.ssl_key
+                    log.info("TLS using custom certs: %s", cert_path)
+                else:
+                    cert_path, key_path = ensure_certs()
+                    log.info("TLS using auto-generated certs: %s", cert_path)
+                ssl_ctx = create_ssl_context(cert_path, key_path)
+                self._server.socket = ssl_ctx.wrap_socket(
+                    self._server.socket, server_side=True)
+        except Exception:
+            # The bind already listens: close it instead of leaking a
+            # bound socket no handle tracks (a retry then hits its own
+            # port). Globals are only published after a successful
+            # bind+wrap, for the same reason.
+            try:
+                self._server.server_close()
+            finally:
+                self._server = None
+            raise
+
         GenericRequestHandler.route_registry = self.route_registry
         set_allowed_origins(self.allowed_origins)
         set_auth_token(self.auth_token)
-
-        self._server = self._bind()
-
-        if self.use_ssl:
-            from plugin.modules.http.ssl_certs import ensure_certs, create_ssl_context
-            if self.ssl_cert and self.ssl_key:
-                cert_path, key_path = self.ssl_cert, self.ssl_key
-                log.info("TLS using custom certs: %s", cert_path)
-            else:
-                cert_path, key_path = ensure_certs()
-                log.info("TLS using auto-generated certs: %s", cert_path)
-            ssl_ctx = create_ssl_context(cert_path, key_path)
-            self._server.socket = ssl_ctx.wrap_socket(
-                self._server.socket, server_side=True)
 
         self._running = True
         self._thread = threading.Thread(
@@ -393,6 +404,14 @@ class HttpServer:
                 log.error("HTTP server error: %s", e)
         finally:
             self._running = False
+            # A dead serve loop must free its socket: leaving it bound
+            # makes the next start fail against its own port.
+            if self._server is not None:
+                try:
+                    self._server.server_close()
+                except Exception:
+                    log.debug("HTTP server_close after serve loop failed",
+                              exc_info=True)
 
     def is_running(self):
         return self._running

@@ -1,0 +1,205 @@
+# Copyright 2026 Tekno125
+# SPDX-License-Identifier: Apache-2.0
+
+"""HTTP server start/stop races and socket lifecycle.
+
+Deterministic interleavings (events/barriers, no timing luck):
+- a stop finishing after a concurrent start must not null the handle
+  to the new running server (phantom listener);
+- a stop requested while a start is still binding must not be lost;
+- a failed SSL wrap must not leak the bound listening socket;
+- a dead serve loop must free its socket for the next start.
+"""
+
+import threading
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from plugin.framework import http_server as hs
+from plugin.modules.http import HttpModule
+from plugin.modules.http import ssl_certs
+
+
+class Cfg:
+    def get(self, key, default=None):
+        return {"port": 8766, "host": "localhost"}.get(key, default)
+
+
+def _services():
+    return SimpleNamespace(
+        config=SimpleNamespace(proxy_for=lambda name: Cfg()),
+        events=None)
+
+
+def _module():
+    module = HttpModule.__new__(HttpModule)
+    module.name = "http"
+    module._services = _services()
+    module._server = None
+    module._start_lock = threading.Lock()
+    module._registry = None
+    return module
+
+
+class FakeServer:
+    def __init__(self, running=True, on_stop=None):
+        self._running = running
+        self.on_stop = on_stop
+        self.stopped = False
+
+    def is_running(self):
+        return self._running
+
+    def stop(self):
+        # Mirror HttpServer.stop(): _running flips before shutdown blocks.
+        self._running = False
+        if self.on_stop:
+            self.on_stop()
+        self.stopped = True
+
+    def get_status(self):
+        return {"port": 8766, "host": "localhost",
+                "url": "http://localhost:8766"}
+
+
+def _fake_http_server_class(on_start=None):
+    class FakeHttpServer:
+        def __init__(self, **_kwargs):
+            self._running = False
+            self.stopped = False
+
+        def start(self):
+            if on_start:
+                on_start()
+            self._running = True
+
+        def is_running(self):
+            return self._running
+
+        def stop(self):
+            self._running = False
+            self.stopped = True
+
+        def get_status(self):
+            return {"port": 8766, "host": "localhost",
+                    "url": "http://localhost:8766"}
+
+    return FakeHttpServer
+
+
+def test_stop_completing_after_concurrent_start_keeps_new_handle():
+    stop_entered = threading.Event()
+    stop_release = threading.Event()
+    old = FakeServer(True, on_stop=lambda: (stop_entered.set(),
+                                            stop_release.wait(10)))
+    module = _module()
+    module._server = old
+    stopper = threading.Thread(target=module._stop_server, daemon=True)
+    stopper.start()
+    assert stop_entered.wait(5)
+
+    starter = threading.Thread(
+        target=lambda: module._start_server(_services()), daemon=True)
+    with patch.object(hs, "HttpServer", _fake_http_server_class()):
+        starter.start()
+        # The start must wait for the lock the stop holds; give it a
+        # moment to reach the lock, then let the old stop finish.
+        threading.Event().wait(0.2)
+        stop_release.set()
+        stopper.join(timeout=10)
+        starter.join(timeout=10)
+
+    assert module._server is not None
+    assert module._server.is_running()
+    module._server.stop()
+
+
+def test_stop_requested_during_bind_is_not_lost():
+    bind_entered = threading.Event()
+    bind_release = threading.Event()
+
+    def slow_bind():
+        bind_entered.set()
+        bind_release.wait(10)
+
+    module = _module()
+    with patch.object(hs, "HttpServer",
+                      _fake_http_server_class(on_start=slow_bind)):
+        starter = threading.Thread(
+            target=lambda: module._start_server(_services()), daemon=True)
+        starter.start()
+        assert bind_entered.wait(5)
+        stopper = threading.Thread(target=module._stop_server, daemon=True)
+        stopper.start()
+        threading.Event().wait(0.2)   # stop is queued on the lock now
+        bind_release.set()
+        starter.join(timeout=10)
+        stopper.join(timeout=10)
+
+    # The stop arrived after the start began, so it applies after it:
+    # nothing is left running behind the caller's back.
+    assert module._server is None
+
+
+def test_ssl_wrap_failure_closes_the_bound_socket():
+    class FakeSockServer:
+        def __init__(self):
+            self.socket = object()
+            self.closed = False
+
+        def server_close(self):
+            self.closed = True
+
+    class BoomCtx:
+        def wrap_socket(self, _sock, server_side=True):
+            raise RuntimeError("cert boom")
+
+    fake = FakeSockServer()
+    srv = hs.HttpServer(route_registry=None, port=8766, host="localhost",
+                        use_ssl=True, auth_token="")
+    with patch.object(hs.HttpServer, "_bind", return_value=fake), \
+            patch.object(ssl_certs, "ensure_certs", return_value=("c", "k")), \
+            patch.object(ssl_certs, "create_ssl_context",
+                         return_value=BoomCtx()):
+        with pytest.raises(RuntimeError, match="cert boom"):
+            srv.start()
+    assert fake.closed is True
+    assert srv._server is None
+    assert srv._running is False
+
+
+def test_failed_bind_does_not_publish_globals(monkeypatch):
+    seen = []
+    monkeypatch.setattr(hs, "set_allowed_origins",
+                        lambda v: seen.append(("origins", v)))
+    monkeypatch.setattr(hs, "set_auth_token",
+                        lambda v: seen.append(("token", v)))
+    srv = hs.HttpServer(route_registry=None, port=8766, host="localhost",
+                        auth_token="t")
+    with patch.object(hs.HttpServer, "_bind",
+                      side_effect=OSError(98, "in use")):
+        with pytest.raises(OSError):
+            srv.start()
+    assert seen == []
+
+
+def test_dead_serve_loop_frees_its_socket():
+    class DyingServer:
+        def __init__(self):
+            self.closed = False
+
+        def serve_forever(self):
+            raise RuntimeError("accept boom")
+
+        def server_close(self):
+            self.closed = True
+
+    dying = DyingServer()
+    srv = hs.HttpServer(route_registry=None, port=8766, host="localhost")
+    srv._server = dying
+    srv._running = True
+    srv._run()
+    assert srv._running is False
+    assert dying.closed is True
