@@ -25,7 +25,8 @@ log = logging.getLogger("nelson.framework.main_thread")
 
 
 class _WorkItem:
-    __slots__ = ("fn", "args", "kwargs", "event", "result", "exception")
+    __slots__ = ("fn", "args", "kwargs", "event", "result", "exception",
+                 "_lock", "_cancelled", "_started")
 
     def __init__(self, fn, args, kwargs):
         self.fn = fn
@@ -34,6 +35,25 @@ class _WorkItem:
         self.event = threading.Event()
         self.result = None
         self.exception = None
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._started = False
+
+    def cancel_if_queued(self):
+        """Cancel before execution starts; False when already running/done."""
+        with self._lock:
+            if self._started or self._cancelled:
+                return False
+            self._cancelled = True
+            return True
+
+    def claim(self):
+        """Atomically move queued -> running; False when cancelled."""
+        with self._lock:
+            if self._cancelled:
+                return False
+            self._started = True
+            return True
 
 
 _work_queue = queue.Queue()
@@ -84,21 +104,39 @@ def _make_callback_instance():
         """
 
         def notify(self, _ignored):
-            try:
-                item = _work_queue.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                item.result = item.fn(*item.args, **item.kwargs)
-            except Exception as exc:
-                item.exception = exc
-            finally:
-                item.event.set()
+            _process_next_item()
             # Re-poke if more items waiting
             if not _work_queue.empty():
                 _poke_vcl()
 
     return _MainThreadCallback()
+
+
+def _process_next_item():
+    """Run one queued item on the calling (main) thread.
+
+    Returns False when the queue was empty. An item cancelled by its
+    waiter after a timeout is skipped, never executed: without this,
+    a mutating tool whose caller already got a 504 would run late --
+    and a second time if the client retried.
+    """
+    try:
+        item = _work_queue.get_nowait()
+    except queue.Empty:
+        return False
+    try:
+        if item.claim():
+            try:
+                item.result = item.fn(*item.args, **item.kwargs)
+            except Exception as exc:
+                item.exception = exc
+        else:
+            log.warning("Main-thread work item cancelled after timeout; "
+                        "not executed: %s",
+                        getattr(item.fn, "__name__", str(item.fn)))
+    finally:
+        item.event.set()
+    return True
 
 
 def _poke_vcl():
@@ -139,6 +177,14 @@ def execute_on_main_thread(fn, *args, timeout=30.0, **kwargs):
     _poke_vcl()
 
     if not item.event.wait(timeout):
+        # Prevent a late, unrequested execution when the item is still
+        # queued. An item already running cannot be stopped (the UNO
+        # call is not interruptible) and will complete on its own.
+        cancelled = item.cancel_if_queued()
+        log.warning("Main-thread execution of %s timed out after %ss (%s)",
+                    getattr(fn, "__name__", str(fn)), timeout,
+                    "cancelled before starting" if cancelled
+                    else "already running; cannot cancel")
         raise TimeoutError(
             "Main-thread execution of %s timed out after %ss"
             % (getattr(fn, "__name__", str(fn)), timeout))
