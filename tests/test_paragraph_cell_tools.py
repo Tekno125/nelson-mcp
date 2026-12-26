@@ -126,7 +126,7 @@ def test_parse_table_cell_locator():
 
 def test_resolve_cell_target_is_case_insensitive_and_validated():
     doc = make_doc()
-    info = s.resolve_cell_target(FakeCtx(doc), "table2", "a2", "1")
+    info = s.resolve_cell_target(FakeCtx(doc), "table2", "a2", 1)
     assert info["table"] == "Table2"
     assert info["cell"] == "A2"
     assert info["cell_paragraph"] == 1
@@ -135,7 +135,9 @@ def test_resolve_cell_target_is_case_insensitive_and_validated():
     for table, cell, index in (("Missing", "A2", 0),
                                ("Table2", "Z9", 0),
                                ("Table2", "A2", 2),
-                               ("Table2", "A2", True)):
+                               ("Table2", "A2", True),
+                               ("Table2", "A2", "1"),
+                               ("Table2", "A2", 1.9)):
         with pytest.raises(ValueError):
             s.resolve_cell_target(FakeCtx(doc), table, cell, index)
 

@@ -85,6 +85,12 @@ through a separate UNO connection. A manual headless test with 5–500-character
 cell contents confirmed row-height changes; this does not verify visual
 rendering, which requires a GUI.
 `table_set(equal_columns=true)` is unchanged.
+Writer target and border validation: `target_indices()` and
+`resolve_cell_target()` reject booleans, strings, floats and negative
+paragraph/cell indexes instead of coercing them; `text` content helpers
+give a locator precedence over `paragraph_index`. `table_border` refuses
+non-list `sides`, unknown padding keys, booleans, non-finite lengths and
+negative lengths before applying UNO properties.
 `.github/workflows/upstream-watch.yml` runs daily, compares `upstream/main`
 against the last SHA recorded in an `upstream`-labelled issue, and opens a new
 assigned issue for each batch of new upstream commits. It only reports: it

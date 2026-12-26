@@ -77,6 +77,23 @@ def test_target_indices():
     assert s.target_indices({}, ctx) is None
 
 
+def test_target_indices_refuse_coercions():
+    ctx = FakeCtx()
+    for kwargs in (
+            {"paragraph_index": True},
+            {"paragraph_index": 1.9},
+            {"paragraph_index": "1"},
+            {"paragraph_index": -1},
+            {"paragraph_indices": [1, "2"]},
+            {"paragraph_indices": "1"},
+            {"paragraph_indices": None}):
+        try:
+            s.target_indices(kwargs, ctx)
+            assert False
+        except ValueError:
+            pass
+
+
 def test_strict_int_and_mm_refuse_coercions():
     import math as _math
 

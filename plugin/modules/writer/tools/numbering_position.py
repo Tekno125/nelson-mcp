@@ -4,7 +4,7 @@
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     available_numbering_styles, hmm_to_mm, mm_to_hmm,
-    resolve_numbering_style)
+    resolve_numbering_style, strict_int)
 
 
 ALIGNMENTS = {"start": "LEFT", "center": "CENTER", "end": "RIGHT"}
@@ -209,10 +209,9 @@ class TextNumberingPosition(ToolBase):
                     "available": available_numbering_styles(ctx.doc),
                     "retryable": False}
         try:
-            level = int(kwargs.get("level", 0))
-        except (TypeError, ValueError):
-            return {"status": "error", "retryable": False,
-                    "message": "level must be an integer."}
+            level = strict_int(kwargs.get("level", 0), "level")
+        except ValueError as e:
+            return {"status": "error", "retryable": False, "message": str(e)}
         if level < 0 or level > 9:
             return {"status": "error", "retryable": False,
                     "message": "level must be between 0 and 9."}

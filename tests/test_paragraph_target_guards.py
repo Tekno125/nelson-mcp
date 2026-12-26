@@ -66,6 +66,19 @@ def test_negative_index_never_indexes_from_the_end():
         assert svc.find_paragraph_element(object(), 1) == ("last", 2)
 
 
+def test_content_locator_takes_precedence_over_paragraph_index():
+    class Svc:
+        def resolve_locator(self, _doc, locator):
+            assert locator == "bookmark:chosen"
+            return {"para_index": 7}
+
+    ctx = SimpleNamespace(
+        doc=object(),
+        services=SimpleNamespace(document=Svc()))
+    assert content._resolve_para_index(
+        ctx, {"locator": "bookmark:chosen", "paragraph_index": 2}) == 7
+
+
 def test_not_a_paragraph_helper_distinguishes_paragraphs_from_tables():
     assert DocumentService.not_a_paragraph(_Para(), 0) is None
     refused = DocumentService.not_a_paragraph(_Table(), 1)

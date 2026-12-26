@@ -55,6 +55,26 @@ def test_padding_values():
     assert t.padding_values(None, None) == {}
 
 
+def test_padding_values_refuse_bad_types_and_unknown_keys():
+    for padding in ("top", ["top"], True):
+        try:
+            t.padding_values(None, padding)
+            assert False
+        except ValueError as e:
+            assert "padding must be an object" in str(e)
+    try:
+        t.padding_values(None, {"topp": 5})
+        assert False
+    except ValueError as e:
+        assert "unknown field" in str(e)
+    for value in (True, "2", float("nan"), float("inf"), -1):
+        try:
+            t.padding_values(value, None)
+            assert False
+        except (ValueError, TypeError, OverflowError):
+            pass
+
+
 def test_tool_metadata_and_mutation():
     tool = t.TableBorder()
     assert tool.name == "table_border"

@@ -1,6 +1,8 @@
 # Copyright 2026 Tekno125
 # SPDX-License-Identifier: Apache-2.0
 
+import math
+
 from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.tools.tables import _parse_color
 
@@ -46,7 +48,11 @@ _CELL_SIDES = ("top", "bottom", "left", "right")
 
 def mm_to_hmm(value):
     """Convert millimetres to UNO's 1/100 mm unit for widths and padding."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("lengths in mm must be numbers.")
     value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("lengths in mm must be finite.")
     if value < 0:
         raise ValueError("lengths in mm cannot be negative.")
     return int(round(value * 100))
@@ -133,6 +139,12 @@ def build_border(sides, line, factory):
 def padding_values(padding_mm, padding):
     if padding is not None and not isinstance(padding, dict):
         raise ValueError("padding must be an object.")
+    if padding is not None:
+        unknown = sorted(set(padding) - set(_PADDING))
+        if unknown:
+            raise ValueError("padding has unknown field(s): %s. Allowed: %s."
+                             % (", ".join(unknown),
+                                ", ".join(_PADDING)))
     values = {}
     for side, prop in _PADDING.items():
         value = None
@@ -273,8 +285,16 @@ class TableBorder(ToolBase):
 
         apply_border = any(key in kwargs for key in
                            ("sides", "width_mm", "color", "line_style"))
-        sides = list(kwargs.get("sides", [])) if "sides" in kwargs \
-            else list(_SIDES)
+        raw_sides = kwargs.get("sides", [])
+        if "sides" in kwargs:
+            if isinstance(raw_sides, (str, bytes)) or not isinstance(
+                    raw_sides, (list, tuple)):
+                return {"status": "error",
+                        "message": "sides must be a list of side names.",
+                        "retryable": False}
+            sides = list(raw_sides)
+        else:
+            sides = list(_SIDES)
         line = border = None
         try:
             paddings = padding_values(kwargs.get("padding_mm"),

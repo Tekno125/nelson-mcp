@@ -119,21 +119,21 @@ def hmm_to_mm(value):
 
 def target_indices(kwargs, ctx=None):
     indices = kwargs.get("paragraph_indices")
-    if indices:
-        values = [int(i) for i in indices]
-        if any(i < 0 for i in values):
-            raise ValueError("paragraph indices cannot be negative.")
+    if "paragraph_indices" in kwargs:
+        if indices is None:
+            raise ValueError("paragraph_indices must be a list of integers.")
+        if isinstance(indices, (str, bytes)) or not isinstance(indices, (list, tuple)):
+            raise ValueError("paragraph_indices must be a list of integers.")
+        values = [strict_int(i, "paragraph_indices entry", 0) for i in indices]
         return values
     index = kwargs.get("paragraph_index")
-    if index is None and kwargs.get("locator") and ctx is not None:
+    if kwargs.get("locator") is not None and ctx is not None:
         resolved = ctx.services.document.resolve_locator(
             ctx.doc, kwargs["locator"])
         index = resolved.get("para_index") if resolved else None
     if index is None:
         return None
-    index = int(index)
-    if index < 0:
-        raise ValueError("paragraph_index cannot be negative.")
+    index = strict_int(index, "paragraph_index", 0)
     return [index]
 
 
@@ -240,12 +240,7 @@ def resolve_cell_target(ctx, table_name, cell_name, cell_paragraph=0):
         raise ValueError(
             "Cannot read paragraphs in cell '%s': %s" % (resolved_cell, e))
 
-    if isinstance(cell_paragraph, bool):
-        raise ValueError("cell_paragraph must be an integer (0-based).")
-    try:
-        index = int(cell_paragraph)
-    except (TypeError, ValueError):
-        raise ValueError("cell_paragraph must be an integer (0-based).")
+    index = strict_int(cell_paragraph, "cell_paragraph", 0)
     if index < 0 or index >= len(paragraphs):
         raise ValueError(
             "cell_paragraph %d is out of range: %d paragraph(s) in cell '%s'."

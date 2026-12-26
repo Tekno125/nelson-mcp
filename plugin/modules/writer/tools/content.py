@@ -1296,7 +1296,7 @@ def _resolve_para_index(ctx, kwargs):
     locator = kwargs.get("locator")
     para_index = kwargs.get("paragraph_index")
 
-    if locator is not None and para_index is None:
+    if locator is not None:
         doc_svc = ctx.services.document
         resolved = doc_svc.resolve_locator(ctx.doc, locator)
         para_index = resolved.get("para_index")
