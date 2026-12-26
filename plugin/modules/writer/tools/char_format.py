@@ -60,31 +60,61 @@ def _resolve(ctx, spec):
 
 
 def _apply_changes(rng, changes):
-    """Apply build_changes() output. Returns names that could not be set."""
-    skipped = []
+    """Apply changes and report property-level failures."""
+    failed = []
+    applied = 0
     for name, value in changes:
         try:
             if value is cfs.RESET:
                 rng.setPropertyToDefault(name)
             else:
                 rng.setPropertyValue(name, value)
-        except Exception:
-            skipped.append(name)
-    return skipped
+            applied += 1
+        except Exception as exc:
+            failed.append({"property": name, "message": str(exc)})
+    return applied, failed
+
+
+def _preflight_changes(ranges, changes):
+    """Refuse unsupported properties before changing any target."""
+    failed = []
+    for target_index, rng in enumerate(ranges):
+        try:
+            info = rng.getPropertySetInfo()
+            for name, _value in changes:
+                if not info.hasPropertyByName(name):
+                    failed.append({
+                        "target_index": target_index,
+                        "property": name,
+                        "message": "property is not supported by this range",
+                    })
+        except Exception as exc:
+            failed.append({
+                "target_index": target_index,
+                "property": None,
+                "message": "cannot inspect range properties: %s" % exc,
+            })
+    return failed
+
+
+def _mutation_status(applied, failed):
+    if not failed:
+        return "ok"
+    return "partial" if applied else "error"
 
 
 def _reset_direct(rng, names):
     """Restore style defaults, skipping properties that are already default."""
-    reset, skipped = 0, []
+    reset, failed = 0, []
     for name in names:
         if not cfs.is_direct(rng, name):
             continue
         try:
             rng.setPropertyToDefault(name)
             reset += 1
-        except Exception:
-            skipped.append(name)
-    return reset, skipped
+        except Exception as exc:
+            failed.append({"property": name, "message": str(exc)})
+    return reset, failed
 
 
 class TextCharFormat(ToolBase):
@@ -149,13 +179,30 @@ class TextCharFormat(ToolBase):
         if error:
             return error
 
+        if changes:
+            preflight = _preflight_changes(ranges, changes)
+            if preflight:
+                return {
+                    "status": "error",
+                    "message": "Formatting properties are unsupported on "
+                               "one or more targets; nothing was changed.",
+                    "failed_properties": preflight,
+                    "retryable": False,
+                }
+
         targets = []
-        skipped_all = []
-        for rng in ranges:
+        failures = []
+        skipped_all = set()
+        applied = 0
+        for target_index, rng in enumerate(ranges):
             before = cfs.read_state(rng)
             if changes:
-                skipped = _apply_changes(rng, changes)
-                skipped_all.extend(skipped)
+                count, failed = _apply_changes(rng, changes)
+                applied += count
+                for item in failed:
+                    item["target_index"] = target_index
+                    failures.append(item)
+                    skipped_all.add(item["property"])
             after = cfs.read_state(rng)
             entry = {"before": before}
             if action != "get":
@@ -167,7 +214,9 @@ class TextCharFormat(ToolBase):
         result = {"status": "ok", "action": action, "count": len(targets),
                   "targets": targets}
         if skipped_all:
-            result["skipped_properties"] = sorted(set(skipped_all))
+            result["status"] = _mutation_status(applied, failures)
+            result["skipped_properties"] = sorted(skipped_all)
+            result["failed_properties"] = failures
         return result
 
 
@@ -227,20 +276,39 @@ class TextCloneFormat(ToolBase):
                 return error
             resolved_targets.extend(ranges)
 
+        preflight = _preflight_changes(resolved_targets, pairs)
+        if preflight:
+            return {
+                "status": "error",
+                "message": "Formatting properties are unsupported on "
+                           "one or more targets; nothing was changed.",
+                "failed_properties": preflight,
+                "retryable": False,
+            }
+
         applied = 0
-        skipped = []
-        for rng in resolved_targets:
-            for name in _apply_changes(rng, pairs):
-                skipped.append(name)
-            applied += 1
+        applied_targets = 0
+        failures = []
+        skipped = set()
+        for target_index, rng in enumerate(resolved_targets):
+            count, failed = _apply_changes(rng, pairs)
+            applied += count
+            if count == len(pairs):
+                applied_targets += 1
+            for item in failed:
+                item["target_index"] = target_index
+                failures.append(item)
+                skipped.add(item["property"])
 
         result = {
-            "status": "ok",
+            "status": _mutation_status(applied, failures),
             "copied": [name for name, _value in pairs],
-            "count": applied,
+            "count": len(resolved_targets),
+            "applied_targets": applied_targets,
         }
         if skipped:
-            result["skipped_properties"] = sorted(set(skipped))
+            result["skipped_properties"] = sorted(skipped)
+            result["failed_properties"] = failures
         return result
 
 
@@ -282,13 +350,19 @@ class TextClearFormat(ToolBase):
             names.extend(cfs.CLEAR_PARA_PROPERTIES)
 
         reset = 0
-        skipped = []
-        for rng in ranges:
+        failures = []
+        skipped = set()
+        for target_index, rng in enumerate(ranges):
             count, failed = _reset_direct(rng, names)
             reset += count
-            skipped.extend(failed)
+            for item in failed:
+                item["target_index"] = target_index
+                failures.append(item)
+                skipped.add(item["property"])
 
-        result = {"status": "ok", "count": len(ranges), "reset": reset}
+        result = {"status": _mutation_status(reset, failures),
+                  "count": len(ranges), "reset": reset}
         if skipped:
-            result["skipped_properties"] = sorted(set(skipped))
+            result["skipped_properties"] = sorted(skipped)
+            result["failed_properties"] = failures
         return result

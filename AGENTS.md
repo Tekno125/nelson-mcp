@@ -43,6 +43,10 @@ and fields in the range. Shared maps/validation live in
 `plugin/modules/writer/char_format_support.py` (no UNO import at module
 level, like `style_props.py`). A target is required via
 locator/paragraph_index/paragraph_indices or document-wide `start`/`end`.
+`text_char_format` and `text_clone_format` preflight property availability
+across all targets before mutation. UNO setter/reset failures in all three
+formatting tools are returned as `failed_properties` with `status: partial`
+when some writes succeeded, or `status: error` when none did.
 `style_props.py` extends `style_set` with style-level indents
 (`indent_before_text`, `indent_first_line`, `same_style_no_space`,
 `activate_page`) and CellStyles `border`/`padding`/`cell_background`; one
@@ -106,7 +110,10 @@ spans are mapped against the string the body cursor actually reads across the
 table (`_cell_spans` with `run_text`), not only counted from `getCellNames()`:
 a merged cell leaves an empty paragraph in the body cursor for every position
 it covers, so counting names alone drifts. When a table cannot be mapped, its
-spans are marked `mapped=False` and callers keep the table whole, as before.
+spans are marked `mapped=False`; if a range endpoint resolves inside one, the
+range fails with `code="unmapped_table_spans"` rather than snapping to body
+text. Explicit whole-document `target="full"` keeps the prior whole-table
+behavior.
 The paragraph-break width is still measured from the document (`_break_width`):
 a cursor reports `\r\n` on some LibreOffice builds and `\n` on others, so the
 old hardcoded 2 drifted on CI. Tables nested in a cell are described
@@ -429,6 +436,8 @@ Key endpoints on `http://localhost:8766`:
 - `POST /api/debug` — debug actions: eval, call_tool, trigger, services (requires `debug.enable_api = true`)
 
 > Both `/api/config` and `/api/debug` are **disabled by default**. Enable them in Options.
+> `/api/config` handlers are dispatched on LibreOffice's main thread because
+> both registry reads and writes use UNO.
 
 Custom MCP endpoint presets live in `plugin/modules/mcp/__init__.py` (`PRESETS`)
 and are **static lists**: adding a tool never adds it to a preset. The upstream
@@ -601,3 +610,7 @@ loaded = extension not installed (`make check-ext`).
 ## E4 confirmed fixes (25 Dec 2026)
 
 Unknown MCP tool calls now return a structured `unknown_tool` error before document lookup. Config writes and resets report registry failures instead of emitting success diffs; reset uses the exact snapshot written to backup, and backup files are created exclusively with collision-resistant names. EventBus emits over a stable subscriber snapshot. Failed AsyncCallback initialization remains retryable. Custom MCP endpoint refresh registers replacements before removing stale routes to avoid a temporary 404. Regression tests: full pytest **679 passed**. Local `build_local.py` built and verified a 401-entry `build/nelson.oxt`; targeted headless smoke `unknown tool error` + `open documents endpoint` passed **3/3**, including clean log and same-path refresh/removal. B4 unmapped spans remains unproven. See `dev/bugs/audit-2026-12-22.md`.
+
+## E5 edge-case follow-up (26 Dec 2026)
+
+Character-format tools preflight property availability across all targets and report setter/reset failures explicitly; `status="partial"` means some property writes succeeded and some failed. Writer range offsets touching unmapped table spans fail closed with `unmapped_table_spans`; `target="full"` keeps whole-table behavior. Both `/api/config` routes marshal registry access to the LibreOffice main thread. Focused tests: **54 passed**; full pytest: **689 passed**. Live LibreOffice verification was not run because `soffice` is not installed in the available standard paths. The debug API's raw eval/exec route remains disabled by default and out of scope; see the E5 entry in `dev/bugs/audit-2026-12-22.md`.

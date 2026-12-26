@@ -244,6 +244,17 @@ def test_read_json_body_rejects_non_utf8_and_parses_valid():
     assert handler.sent == []
 
 
+def test_config_api_routes_are_dispatched_on_main_thread():
+    registry = HttpRouteRegistry()
+    module = HttpModule.__new__(HttpModule)
+    module._registry = registry
+
+    module._register_config_routes()
+
+    assert registry.match("GET", "/api/config").main_thread is True
+    assert registry.match("POST", "/api/config").main_thread is True
+
+
 def test_unregistering_mcp_restores_the_plain_health_route():
     routes = HttpRouteRegistry()
     routes.add("GET", "/health", hs.plain_health)

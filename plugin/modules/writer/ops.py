@@ -141,6 +141,14 @@ def get_text_cursor_at_range(model, start, end, allow_cross_text=False):
         start, end = validate_range_offsets(start, end, doc_len)
         text = model.getText()
         layout = body_offsets(text)
+        if not allow_cross_text:
+            for offset in {start, end}:
+                if _unmapped_table_at(layout, offset):
+                    raise InvalidRangeError(
+                        "unmapped_table_spans",
+                        "This range touches a table whose cell offsets could "
+                        "not be mapped. Refusing to read or edit an uncertain "
+                        "range.")
         first = position_at(text, layout, start)
         last = position_at(text, layout, end, at_end=True)
         if first.getText() != last.getText():
@@ -164,6 +172,24 @@ def get_text_cursor_at_range(model, start, end, allow_cross_text=False):
     except Exception:
         log.debug("get_text_cursor_at_range: failed", exc_info=True)
         return None
+
+
+def _unmapped_table_at(layout, offset):
+    for _element, is_table, start, end, spans in layout:
+        if (is_table and start <= offset <= (end if end is not None else start)
+                and _unmapped_span_at(spans or [], offset)):
+            return True
+    return False
+
+
+def _unmapped_span_at(spans, offset):
+    for span in spans:
+        if (span.get("mapped") is False
+                and span["start"] <= offset <= span["end"]):
+            return True
+        if _unmapped_span_at(span.get("nested") or [], offset):
+            return True
+    return False
 
 
 def body_offsets(text):

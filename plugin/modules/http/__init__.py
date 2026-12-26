@@ -48,8 +48,10 @@ class HttpModule(ModuleBase):
             self._start_server(services)
 
     def _register_config_routes(self):
-        self._registry.add("GET", "/api/config", self._handle_config_get)
-        self._registry.add("POST", "/api/config", self._handle_config_set)
+        self._registry.add("GET", "/api/config", self._handle_config_get,
+                           main_thread=True)
+        self._registry.add("POST", "/api/config", self._handle_config_set,
+                           main_thread=True)
         self._config_api_registered = True
         log.info("Config API routes enabled")
 

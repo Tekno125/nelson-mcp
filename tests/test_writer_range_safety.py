@@ -328,7 +328,7 @@ def test_cursor_at_range_refuses_cross_text_range():
     first = _Point(_OwnerText())
     last = _Point(_OwnerText())
     with patch.object(ops, "_doc_length", return_value=100), \
-            patch.object(ops, "body_offsets", return_value=["layout"]), \
+            patch.object(ops, "body_offsets", return_value=[]), \
             patch.object(ops, "position_at", side_effect=[first, last]):
         with pytest.raises(ops.InvalidRangeError) as excinfo:
             ops.get_text_cursor_at_range(model, 9, 25)
@@ -340,7 +340,7 @@ def test_cursor_at_range_same_text_returns_cursor():
     owner = _OwnerText()
     first, last = _Point(owner), _Point(owner)
     with patch.object(ops, "_doc_length", return_value=100), \
-            patch.object(ops, "body_offsets", return_value=["layout"]), \
+            patch.object(ops, "body_offsets", return_value=[]), \
             patch.object(ops, "position_at", side_effect=[first, last]):
         cursor = ops.get_text_cursor_at_range(model, 9, 16)
     assert cursor is owner.cursor
@@ -353,13 +353,47 @@ def test_cursor_at_range_allow_cross_text_keeps_whole_document_snap():
     points = [_Point(_OwnerText()), _Point(_OwnerText()),
               _Point(body), _Point(body)]
     with patch.object(ops, "_doc_length", return_value=100), \
-            patch.object(ops, "body_offsets", return_value=["layout"]), \
+            patch.object(ops, "body_offsets", return_value=[]), \
             patch.object(ops, "position_at", side_effect=points) as position_at:
         cursor = ops.get_text_cursor_at_range(
             model, 0, 100, allow_cross_text=True)
     assert cursor is body.cursor
     # The snap retry is the allow_cells=False pair.
     assert position_at.call_args_list[2].kwargs.get("allow_cells") is False
+
+
+def test_cursor_at_range_refuses_unmapped_table_spans():
+    model = _RangeModel()
+    layout = [
+        (Table(), True, 5, 10, [
+            {"mapped": False, "start": 5, "end": 10, "nested": []},
+        ]),
+    ]
+    with patch.object(ops, "_doc_length", return_value=20), \
+            patch.object(ops, "body_offsets", return_value=layout), \
+            patch.object(ops, "position_at") as position_at:
+        with pytest.raises(ops.InvalidRangeError) as excinfo:
+            ops.get_text_cursor_at_range(model, 7, 8)
+    assert excinfo.value.code == "unmapped_table_spans"
+    position_at.assert_not_called()
+
+
+def test_cursor_at_range_refuses_nested_unmapped_table_spans():
+    model = _RangeModel()
+    layout = [
+        (Table(), True, 0, 20, [
+            {"mapped": True, "start": 0, "end": 20, "nested": [
+                {"mapped": False, "start": 7, "end": 10, "nested": []},
+            ]},
+        ]),
+    ]
+    with patch.object(ops, "_doc_length", return_value=30), \
+            patch.object(ops, "body_offsets", return_value=layout), \
+            patch.object(ops, "position_at") as position_at:
+        with pytest.raises(ops.InvalidRangeError) as excinfo:
+            ops.get_text_cursor_at_range(model, 8, 9)
+    assert excinfo.value.code == "unmapped_table_spans"
+    position_at.assert_not_called()
 
 
 def test_document_to_content_range_refuses_out_of_bounds():

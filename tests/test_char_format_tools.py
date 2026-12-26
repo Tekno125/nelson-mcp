@@ -20,22 +20,39 @@ class FakeState:
 
 
 class FakeRange:
-    def __init__(self, values, states=None):
+    def __init__(self, values, states=None, supported=None, fail_on=None):
         self.values = dict(values)
         self.states = states or {}
+        self.supported = supported
+        self.fail_on = set(fail_on or ())
+
+    def getPropertySetInfo(self):
+        supported = self.supported
+
+        class Info:
+            def hasPropertyByName(self, name):
+                return supported is None or name in supported
+
+        return Info()
 
     def getPropertyValue(self, name):
         return self.values[name]
 
     def setPropertyValue(self, name, value):
+        if name in self.fail_on:
+            raise RuntimeError("cannot set %s" % name)
         self.values[name] = value
 
     def getPropertyState(self, name):
+        if self.supported is not None and name not in self.supported:
+            raise KeyError(name)
         if name in self.states:
             return FakeState(self.states[name])
         return FakeState("DEFAULT_VALUE")
 
     def setPropertyToDefault(self, name):
+        if name in self.fail_on:
+            raise RuntimeError("cannot reset %s" % name)
         self.values.pop(name, None)
 
 
@@ -179,6 +196,74 @@ def test_clone_resolves_all_targets_before_applying_any(monkeypatch):
         None, source={}, targets=[{}, {}])
     assert result["status"] == "error"
     assert applied == []      # nothing applied before the failure
+
+
+def test_char_format_preflights_all_ranges_before_applying(monkeypatch):
+    target = FakeRange({}, supported={"CharUnderline"})
+    monkeypatch.setattr(t, "_resolve", lambda _ctx, _spec: ([target], None))
+
+    result = t.TextCharFormat().execute(
+        None, action="apply", properties={"underline": "single"})
+
+    assert result["status"] == "error"
+    assert "nothing was changed" in result["message"]
+    assert result["failed_properties"] == [{
+        "target_index": 0,
+        "property": "CharUnderlineHasColor",
+        "message": "property is not supported by this range",
+    }]
+    assert target.values == {}
+
+
+def test_char_format_reports_partial_setter_failure(monkeypatch):
+    target = FakeRange({}, fail_on={"CharStrikeout"})
+    monkeypatch.setattr(t, "_resolve", lambda _ctx, _spec: ([target], None))
+
+    result = t.TextCharFormat().execute(
+        None, action="apply",
+        properties={"underline": "single", "strike": "single"})
+
+    assert result["status"] == "partial"
+    assert target.values["CharUnderline"] == s.UNDERLINE["single"]
+    assert result["failed_properties"] == [{
+        "property": "CharStrikeout",
+        "message": "cannot set CharStrikeout",
+        "target_index": 0,
+    }]
+
+
+def test_clone_reports_partial_setter_failure(monkeypatch):
+    target = FakeRange({}, fail_on={"CharStrikeout"})
+    monkeypatch.setattr(
+        t, "_resolve", lambda _ctx, _spec: ([target], None))
+    monkeypatch.setattr(s, "properties_to_copy", lambda _src: (
+        ("CharUnderline", 1), ("CharStrikeout", 1)))
+
+    result = t.TextCloneFormat().execute(
+        None, source={}, targets=[{}])
+
+    assert result["status"] == "partial"
+    assert result["count"] == 1
+    assert result["applied_targets"] == 0
+    assert result["failed_properties"][0]["property"] == "CharStrikeout"
+
+
+def test_clear_format_reports_reset_failure(monkeypatch):
+    target = FakeRange(
+        {"CharUnderline": 1},
+        states={"CharUnderline": "DIRECT_VALUE"},
+        fail_on={"CharUnderline"})
+    monkeypatch.setattr(t, "_resolve", lambda _ctx, _spec: ([target], None))
+
+    result = t.TextClearFormat().execute(None)
+
+    assert result["status"] == "error"
+    assert result["reset"] == 0
+    assert result["failed_properties"] == [{
+        "property": "CharUnderline",
+        "message": "cannot reset CharUnderline",
+        "target_index": 0,
+    }]
 
 
 def test_execute_reports_bad_properties_before_touching_document():
