@@ -10,6 +10,7 @@ direct-vs-style split used by Clone Formatting.
 
 import pytest
 
+from plugin.modules.writer import ops
 from plugin.modules.writer import char_format_support as s
 from plugin.modules.writer.tools import char_format as t
 
@@ -271,3 +272,15 @@ def test_execute_reports_bad_properties_before_touching_document():
     assert result["status"] == "error"
     assert "unknown character property" in result["message"]
     assert result["retryable"] is False
+
+
+def test_range_mapping_error_keeps_its_structured_code(monkeypatch):
+    error = ops.InvalidRangeError("offset_mapping_failed", "mapping failed")
+    monkeypatch.setattr(ops, "get_text_cursor_at_range",
+                        lambda *args: (_ for _ in ()).throw(error))
+    _, response = t._resolve(
+        type("Context", (), {"doc": object()})(),
+        {"start": 0, "end": 1},
+    )
+    assert response["status"] == "error"
+    assert response["code"] == "offset_mapping_failed"

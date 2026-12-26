@@ -31,6 +31,14 @@ apply/get); `tools/numbering_convert.py` adds `text_numbering_convert` (strip a
 typed number from targeted paragraphs with a UNO cursor, then apply real
 numbering in one tool call / one undo step). Shared UNO helpers moved to
 `plugin/modules/writer/paragraph_support.py`.
+`writer/ops.py` translates document offsets to raw body-cursor string indices
+when mapping cell spans. Missing or unmapped top-level/nested spans are refused
+with `offset_mapping_failed` by offset-based reads/writes/formatting rather
+than guessed at the table edge; `target="full"` remains the explicit
+cross-text path. Live regression `unmapped cell span candidates` in
+`scripts/smoke_test.py` covers repeated/multi-paragraph cells, nested tables,
+table-only docs, consecutive tables, and merged empty cells against an
+out-of-band UNO oracle.
 `tools/char_format.py` adds `text_char_format` (underline with optional
 colour, strikethrough, sub/superscript and highlighting on an existing range;
 `action: apply|remove|get`), `text_clone_format` (copy direct `Char*`
@@ -110,15 +118,18 @@ spans are mapped against the string the body cursor actually reads across the
 table (`_cell_spans` with `run_text`), not only counted from `getCellNames()`:
 a merged cell leaves an empty paragraph in the body cursor for every position
 it covers, so counting names alone drifts. When a table cannot be mapped, its
-spans are marked `mapped=False`; if a range endpoint resolves inside one, the
-range fails with `code="unmapped_table_spans"` rather than snapping to body
-text. Explicit whole-document `target="full"` keeps the prior whole-table
-behavior.
+spans are marked `mapped=False`; offset-dependent operations fail with
+`code="offset_mapping_failed"` rather than snapping to body text or guessing
+an offset. Explicit whole-document `target="full"` keeps the prior
+whole-table behavior.
 The paragraph-break width is still measured from the document (`_break_width`):
 a cursor reports `\r\n` on some LibreOffice builds and `\n` on others, so the
 old hardcoded 2 drifted on CI. Tables nested in a cell are described
-recursively in each cell span. Smoke checks `cell range offsets` and `cell
-range offsets edge cases` verify this against a UNO-measured cursor offset,
+recursively in each cell span. If nested spans are not `mapped=True`, the
+parent table's offset operations also fail closed; Writer can return an empty
+cursor for a seemingly valid range around a nested table. Smoke checks
+`cell range offsets` and `cell range offsets edge cases` verify this against a
+UNO-measured cursor offset,
 not `getString().find()`; the edge case includes a merge over an empty cell.
 For table-only documents, `body_offsets()` includes the trailing table's cell
 spans and `DocumentService.get_document_length()` uses that document-wide
@@ -609,8 +620,21 @@ loaded = extension not installed (`make check-ext`).
 
 ## E4 confirmed fixes (25 Dec 2026)
 
-Unknown MCP tool calls now return a structured `unknown_tool` error before document lookup. Config writes and resets report registry failures instead of emitting success diffs; reset uses the exact snapshot written to backup, and backup files are created exclusively with collision-resistant names. EventBus emits over a stable subscriber snapshot. Failed AsyncCallback initialization remains retryable. Custom MCP endpoint refresh registers replacements before removing stale routes to avoid a temporary 404. Regression tests: full pytest **679 passed**. Local `build_local.py` built and verified a 401-entry `build/nelson.oxt`; targeted headless smoke `unknown tool error` + `open documents endpoint` passed **3/3**, including clean log and same-path refresh/removal. B4 unmapped spans remains unproven. See `dev/bugs/audit-2026-12-22.md`.
+Unknown MCP tool calls now return a structured `unknown_tool` error before document lookup. Config writes and resets report registry failures instead of emitting success diffs; reset uses the exact snapshot written to backup, and backup files are created exclusively with collision-resistant names. EventBus emits over a stable subscriber snapshot. Failed AsyncCallback initialization remains retryable. Custom MCP endpoint refresh registers replacements before removing stale routes to avoid a temporary 404. Regression tests: full pytest **687 passed**. Local `build_local.py` built and verified a 401-entry `build/nelson.oxt`; targeted headless smoke `unknown tool error` + `open documents endpoint` passed **3/3**, including clean log and same-path refresh/removal. B4 unmapped spans was live-confirmed and made fail-closed. See `dev/bugs/audit-2026-12-22.md`.
 
-## E5 edge-case follow-up (26 Dec 2026)
+## E5 edge-case follow-up at upstream commit (26 Dec 2026)
 
-Character-format tools preflight property availability across all targets and report setter/reset failures explicitly; `status="partial"` means some property writes succeeded and some failed. Writer range offsets touching unmapped table spans fail closed with `unmapped_table_spans`; `target="full"` keeps whole-table behavior. Both `/api/config` routes marshal registry access to the LibreOffice main thread. Focused tests: **54 passed**; full pytest: **689 passed**. Live LibreOffice verification was not run because `soffice` is not installed in the available standard paths. The debug API's raw eval/exec route remains disabled by default and out of scope; see the E5 entry in `dev/bugs/audit-2026-12-22.md`.
+Character-format tools preflight property availability across all targets and
+report setter/reset failures explicitly; `/api/config` routes marshal registry
+access to the LibreOffice main thread. The upstream commit added an early
+range guard for unmapped spans; subsequent live verification and the unified
+`offset_mapping_failed` contract are recorded below. At that commit, focused
+tests passed **54** and full pytest passed **689**. Its B4 smoke had not yet
+run. The debug API's raw eval/exec route remains disabled by default and out of
+scope.
+
+The subsequent B4 fix was verified on LibreOffice 24.2.7.2: fail-closed range
+reads/writes cover nested tables and their parent table, and table-only,
+repeated, multi-paragraph, consecutive, and merged-empty cases are checked by
+an independent UNO oracle. Current full pytest: **700 passed**; targeted live
+smoke: **3/3 passed**.

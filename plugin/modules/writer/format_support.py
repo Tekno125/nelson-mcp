@@ -246,6 +246,10 @@ def document_to_content(model, ctx, services, max_chars=None,
         # in _export_copy (InvalidRangeError propagates).
         _writer_ops.validate_range_offsets(
             start, end, _writer_ops._doc_length(model))
+        if _writer_ops.get_text_cursor_at_range(model, start, end) is None:
+            raise _writer_ops.InvalidRangeError(
+                "offset_mapping_failed",
+                "Could not safely map the requested document range.")
         return _finish(_export_copy(model, ctx, fmt, start, end) or "",
                        fmt, max_chars)
 
@@ -321,7 +325,9 @@ def _export_copy(model, ctx, fmt, start=None, end=None):
             text = copy.getText()
             kept = get_text_cursor_at_range(copy, start, end)
             if kept is None:
-                return None
+                raise _writer_ops.InvalidRangeError(
+                    "offset_mapping_failed",
+                    "Could not safely map the requested document range.")
             owner = kept.getText()
             if owner == text:
                 tail = text.createTextCursorByRange(kept.getEnd())
@@ -457,12 +463,14 @@ def apply_content_at_range(model, ctx, content, start, end,
                            config_svc=None, fmt=None, cursor=None):
     """Replace character range ``[start, end)`` with rendered *content*."""
     if cursor is None:
-        from plugin.modules.writer.ops import get_text_cursor_at_range
+        from plugin.modules.writer import ops as _writer_ops
 
-        cursor = get_text_cursor_at_range(model, start, end)
+        cursor = _writer_ops.get_text_cursor_at_range(model, start, end)
     if cursor is None:
-        raise ValueError(
-            "Invalid range or could not create cursor for (%d, %d)" % (start, end)
+        raise _writer_ops.InvalidRangeError(
+            "offset_mapping_failed",
+            "Could not safely map the requested document range (%d, %d)."
+            % (start, end),
         )
 
     fmt = resolve_import_format(content, fmt)
@@ -543,13 +551,14 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
     """
     if not search:
         return []
+    from plugin.modules.writer import ops
+
     try:
         sd = model.createSearchDescriptor()
         sd.SearchString = search
         sd.SearchRegularExpression = False
         sd.SearchCaseSensitive = case_sensitive
 
-        from plugin.modules.writer import ops
         text = model.getText()
         layout = ops.body_offsets(text)
         if not any(not entry[1] for entry in layout):
@@ -598,6 +607,8 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
                     break
             found = model.findNext(found, sd)
         return matches
+    except ops.InvalidRangeError:
+        raise
     except Exception as exc:
         log.debug("find_text_ranges failed: %s", exc)
         return []
@@ -610,6 +621,9 @@ def _find_table_only_ranges(layout, search, start, limit, case_sensitive,
 
     if not search:
         return []
+    for element, is_table, _begin, _end, spans in layout:
+        if is_table:
+            ops.require_mapped_table_spans(element, spans)
     flags = 0 if case_sensitive else re.IGNORECASE
     pattern = re.compile(re.escape(search), flags)
     matches = []
@@ -626,6 +640,7 @@ def _find_table_only_ranges(layout, search, start, limit, case_sensitive,
             if ops._is_table(element):
                 nested_spans = ops._cell_spans(
                     element, span["start"] + local, width=span["width"])
+                ops.require_mapped_table_spans(element, nested_spans)
                 for nested in nested_spans:
                     scan_cell(nested)
                     if limit and len(matches) >= limit:

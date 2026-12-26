@@ -3918,6 +3918,255 @@ def _cell_offset_oracle(h, word):
         "print(json.dumps(i+s[:i].count('\\n')*(width-b)))\n" % word)
 
 
+def _cell_offsets_oracle(h, word):
+    """Expected offsets for every occurrence, measured outside Nelson."""
+    return h.uno_run(
+        FIND_WRITER_DOC +
+        "s=d.getText().getString()\n"
+        "e=d.getText().createEnumeration()\n"
+        "prev=None\n"
+        "width=2\n"
+        "while e.hasMoreElements():\n"
+        " x=e.nextElement()\n"
+        " try:\n"
+        "  if not x.getPropertySetInfo().hasPropertyByName('ParaStyleName'):"
+        " raise ValueError()\n"
+        "  c=d.getText().createTextCursor(); c.gotoStart(False)"
+        "; c.gotoRange(x.getStart(), True)\n"
+        "  start=len(c.getString())\n"
+        "  if prev is not None:\n"
+        "   width=max(0,start-prev); break\n"
+        "  prev=start+len(x.getString())\n"
+        " except Exception:\n"
+        "  prev=None\n"
+        "b=2 if '\\r\\n' in s else 1\n"
+        "positions=[]\n"
+        "i=0\n"
+        "while True:\n"
+        " i=s.find(%r,i)\n"
+        " if i<0: break\n"
+        " positions.append(i+s[:i].count('\\n')*(width-b))\n"
+        " i+=1\n"
+        "print(json.dumps(positions))\n" % word)
+
+
+def _cell_mapping_report(h):
+    """Inspect live UNO objects with the workspace offset mapper."""
+    return h.uno_run(
+        "import sys\n"
+        "sys.path.insert(0, %r)\n" % ROOT +
+        "from plugin.modules.writer import ops\n" +
+        FIND_WRITER_DOC +
+        "layout=ops.body_offsets(d.getText())\n"
+        "result=[]\n"
+        "tables=[]\n"
+        "def visit(spans,depth=0):\n"
+        " for span in spans or []:\n"
+        "  result.append({'table':span['table'].getName(),"
+        "'cell':span['name'],'mapped':span.get('mapped'),"
+        "'start':span['start'],'end':span['end'],'depth':depth})\n"
+        "  for nested in span.get('nested') or []: visit(nested,depth+1)\n"
+        "for element,is_table,start,end,spans in layout:\n"
+        " if is_table:\n"
+        "  cells=[]\n"
+        "  for cell_name in element.getCellNames():\n"
+        "   cell=element.getCellByName(cell_name).getText()"
+        "; c=cell.createTextCursor(); c.gotoStart(False); c.gotoEnd(True)\n"
+        "   cells.append({'name':cell_name,'text':c.getString()})\n"
+        "  anchor_error=None\n"
+        "  try: anchor=ops._measure(d.getText(),"
+        "element.getAnchor().getStart())\n"
+        "  except Exception as exc: anchor=None; anchor_error=str(exc)\n"
+        "  tables.append({'name':element.getName(),'start':start,"
+        "'end':end,'anchor':anchor,'anchor_error':anchor_error,"
+        "'span_count':len(spans or []),'cells':cells})\n"
+        "  visit(spans)\n"
+        "print(json.dumps({'spans':result,'tables':tables,"
+        "'body':d.getText().getString()}))\n")
+
+
+def check_unmapped_cell_offset_candidates(h):
+    """Probe table layouts against an external UNO oracle and live mapper."""
+    fixtures = [
+        ("repeated cells and paragraphs",
+         "<p>Intro</p><table><tr>"
+         "<td><p>repeat</p><p>secondmark</p></td>"
+         "<td><p>repeat</p><p>lastmark</p></td>"
+         "</tr></table><p>Outro</p>",
+         ("repeat", "secondmark", "lastmark")),
+        ("nested table",
+         "<p>Intro</p><table><tr><td>outermark"
+         "<table><tr><td>nestedmark</td></tr></table>"
+         "tailmark</td><td>rightmark</td></tr></table><p>Outro</p>",
+         ("outermark", "nestedmark", "tailmark", "rightmark")),
+        ("tables at document boundaries",
+         "<table><tr><td>firstmark</td></tr></table>"
+         "<table><tr><td>secondmark</td></tr></table>",
+         ("firstmark", "secondmark")),
+        ("single table only",
+         "<table><tr><td>lonecell</td></tr></table>",
+         ("lonecell",)),
+        ("merged empty cell",
+         "<p>Intro</p><table><tr><td>alpha</td><td></td></tr>"
+         "<tr><td>charlie</td><td>delta</td></tr></table><p>Outro</p>",
+         ("alpha", "charlie", "delta"), "A1:B1"),
+    ]
+    problems = []
+    rejected = []
+    for fixture in fixtures:
+        name, markup, searches = fixture[:3]
+        merge_range = fixture[3] if len(fixture) > 3 else None
+        h.reset()
+        h.call("doc_create", doc_type="writer")
+        h.call("text_apply_range", target="full", format="html",
+               content=markup)
+        if merge_range:
+            h.call("table_cells", table_name="Table1", action="merge",
+                   range=merge_range)
+
+        mapping = _cell_mapping_report(h)
+        if mapping is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        spans = mapping["spans"]
+        unmapped = [span for span in spans
+                    if span["depth"] == 0 and span.get("mapped") is not True]
+        nested_unmapped = [span for span in spans
+                           if span["depth"] > 0
+                           and span.get("mapped") is not True]
+        missing = [table for table in mapping["tables"]
+                   if table["cells"] and table["span_count"] == 0]
+        unsafe = bool(unmapped or missing)
+        first_hit = None
+
+        for needle in searches:
+            expected = _cell_offsets_oracle(h, needle)
+            if expected is None:
+                return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+            nested_hit = any(
+                span["start"] <= offset <= span["end"]
+                for span in nested_unmapped for offset in expected)
+            result = h.call("text_find", search=needle)
+            if unsafe:
+                rejected.append("%s:%s" % (name, needle))
+                if (result.get("status") != "error"
+                        or result.get("code") != "offset_mapping_failed"
+                        or result.get("ranges")):
+                    problems.append(
+                        "%s %r did not fail closed: %s (layout %s)"
+                        % (name, needle, result, mapping))
+                    continue
+            elif nested_hit:
+                rejected.append("%s:%s" % (name, needle))
+                if not (
+                        result.get("status") == "error"
+                        and result.get("code") == "offset_mapping_failed"
+                        and not result.get("ranges")
+                        or result.get("status") == "ok"
+                        and not result.get("ranges")):
+                    problems.append(
+                        "%s %r exposed an unmapped nested offset: %s"
+                        % (name, needle, result))
+                    continue
+            elif nested_unmapped:
+                rejected.append("%s:%s" % (name, needle))
+                if not (
+                        result.get("status") == "error"
+                        and result.get("code") == "offset_mapping_failed"
+                        and not result.get("ranges")
+                        or result.get("status") == "ok"
+                        and not result.get("ranges")):
+                    problems.append(
+                        "%s %r exposed offsets in a table with an "
+                        "unmapped nested table: %s"
+                        % (name, needle, result))
+                    continue
+            else:
+                actual = [match["start"] for match in result.get("ranges", [])]
+                if result.get("status") != "ok" or actual != expected:
+                    problems.append(
+                        "%s %r offsets %s, oracle %s"
+                        % (name, needle, actual, expected))
+                    continue
+                for match in result.get("ranges", []):
+                    if first_hit is None and match.get("in_table"):
+                        first_hit = match
+                    part = h.call("text_get_range", scope="range",
+                                  format="html", start=match["start"],
+                                  end=match["end"])
+                    if (part.get("status") != "ok"
+                            or needle not in part.get("content", "")):
+                        problems.append(
+                            "%s %r range read landed wrong: %s (spans %s)"
+                            % (name, needle, part, mapping["spans"]))
+
+            if unsafe or nested_hit or nested_unmapped:
+                for start in expected:
+                    end = start + len(needle)
+                    for tool, args in (
+                            ("text_get_range", {
+                                "scope": "range", "start": start, "end": end}),
+                            ("text_apply_range", {
+                                "target": "range", "start": start, "end": end,
+                                "content": "MUTATED"})):
+                        response = h.call(tool, **args)
+                        if (response.get("status") != "error"
+                                or response.get("code") not in (
+                                    ("offset_mapping_failed",
+                                     "range_out_of_bounds")
+                                    if unsafe else
+                                    ("offset_mapping_failed",))):
+                            problems.append(
+                                "%s %r %s did not fail closed: %s"
+                                % (name, needle, tool, response))
+                after = _cell_mapping_report(h)
+                if after is None:
+                    return ("SKIPPED — out-of-band UNO failed: %s"
+                            % h.uno_last_error)
+                if after["tables"] != mapping["tables"]:
+                    problems.append(
+                        "%s changed table contents after rejected ranges"
+                        % name)
+                continue
+        if unsafe or nested_unmapped or first_hit is None:
+            continue
+
+        before = {
+            (table["name"], cell["name"]): cell["text"]
+            for table in mapping["tables"] for cell in table["cells"]
+        }
+        replaced = h.call(
+            "text_apply_range", target="range", start=first_hit["start"],
+            end=first_hit["end"], content="rangeprobe")
+        if replaced.get("status") != "ok":
+            problems.append("%s valid range write failed: %s"
+                            % (name, replaced))
+            continue
+        after = _cell_mapping_report(h)
+        if after is None:
+            return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        after_cells = {
+            (table["name"], cell["name"]): cell["text"]
+            for table in after["tables"] for cell in table["cells"]
+        }
+        target_key = (first_hit.get("table"), first_hit.get("cell"))
+        if "rangeprobe" not in after_cells.get(target_key, ""):
+            problems.append("%s write missed target cell %s: %s"
+                            % (name, target_key, after_cells))
+        if any(before.get(key) != value
+               for key, value in after_cells.items() if key != target_key):
+            problems.append("%s write changed another cell" % name)
+
+    if problems:
+        raise Fail("; ".join(problems))
+    detail = ("repeated, multi-paragraph and merged-empty offsets matched "
+              "the UNO oracle")
+    if rejected:
+        detail += "; failed closed for unmapped cases " + ", ".join(rejected)
+    else:
+        detail += "; all fixtures mapped"
+    return detail
+
+
 def check_cell_range_offsets(h):
     """A text_find match in a table cell is a document-wide range offset.
 
@@ -4117,6 +4366,7 @@ CHECKS = [
     ("negative paragraph index", check_negative_paragraph_index),
     ("table slot is not a paragraph", check_table_slot_is_not_a_paragraph),
     ("cell range offsets", check_cell_range_offsets),
+    ("unmapped cell span candidates", check_unmapped_cell_offset_candidates),
     ("cell range offsets edge cases", check_cell_range_offsets_edge_cases),
     ("open is active (#34)", check_open_is_active),
     ("open twice (#40)", check_open_twice),

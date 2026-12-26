@@ -47,8 +47,11 @@ RANGE_OBJECT = {
 }
 
 
-def _error(message):
-    return {"status": "error", "message": message, "retryable": False}
+def _error(message, code=None):
+    result = {"status": "error", "message": message, "retryable": False}
+    if code is not None:
+        result["code"] = code
+    return result
 
 
 def _resolve(ctx, spec):
@@ -56,7 +59,7 @@ def _resolve(ctx, spec):
     try:
         return cfs.resolve_ranges(ctx, spec), None
     except cfs.CharFormatError as exc:
-        return None, _error(str(exc))
+        return None, _error(str(exc), code=exc.code)
 
 
 def _apply_changes(rng, changes):

@@ -72,6 +72,8 @@ def get_selection_range(model):
         layout = body_offsets(text)
         return (body_offset(text, rng.getStart(), layout),
                 body_offset(text, rng.getEnd(), layout))
+    except InvalidRangeError:
+        raise
     except Exception:
         log.debug("get_selection_range: failed", exc_info=True)
         return (0, 0)
@@ -145,7 +147,7 @@ def get_text_cursor_at_range(model, start, end, allow_cross_text=False):
             for offset in {start, end}:
                 if _unmapped_table_at(layout, offset):
                     raise InvalidRangeError(
-                        "unmapped_table_spans",
+                        "offset_mapping_failed",
                         "This range touches a table whose cell offsets could "
                         "not be mapped. Refusing to read or edit an uncertain "
                         "range.")
@@ -177,14 +179,15 @@ def get_text_cursor_at_range(model, start, end, allow_cross_text=False):
 def _unmapped_table_at(layout, offset):
     for _element, is_table, start, end, spans in layout:
         if (is_table and start <= offset <= (end if end is not None else start)
-                and _unmapped_span_at(spans or [], offset)):
+                and (_has_unmapped_span(spans)
+                     or _unmapped_span_at(spans or [], offset))):
             return True
     return False
 
 
 def _unmapped_span_at(spans, offset):
     for span in spans:
-        if (span.get("mapped") is False
+        if (span.get("mapped") is not True
                 and span["start"] <= offset <= span["end"]):
             return True
         if _unmapped_span_at(span.get("nested") or [], offset):
@@ -264,8 +267,35 @@ def _body_slice(text, begin, next_start, width):
     else:
         cursor.gotoRange(next_start, True)
     value = cursor.getString()
-    end = len(value) if next_start is None else max(begin, len(value) - width)
-    return value[begin:end]
+    end = len(value)
+    if next_start is not None:
+        if value.endswith("\r\n"):
+            end -= 2
+        elif value.endswith(("\r", "\n")):
+            end -= 1
+    raw_begin = _raw_index_at_offset(value, begin, width)
+    return value[raw_begin:end]
+
+
+def _raw_index_at_offset(value, offset, break_width):
+    """Translate a document offset to an index in a cursor's raw string."""
+    raw = 0
+    logical = 0
+    while raw < len(value) and logical < offset:
+        if value.startswith("\r\n", raw):
+            raw_width = 2
+            logical_width = break_width
+        elif value[raw] in "\r\n":
+            raw_width = 1
+            logical_width = break_width
+        else:
+            raw_width = 1
+            logical_width = 1
+        if logical + logical_width > offset:
+            return raw + raw_width
+        raw += raw_width
+        logical += logical_width
+    return raw
 
 
 def _mapped_spans(table, start, end, width, run_text):
@@ -472,14 +502,47 @@ def body_offset(text, point, layout=None):
         if not entry[1]:
             continue
         spans = entry[4] or []
+        if _same_table(entry[0], table):
+            require_mapped_table_spans(entry[0], entry[4])
+            base = _cell_base(spans, table, cell)
+            if base is None:
+                raise _offset_mapping_error(table)
+            return base + _measure(owner, point.getStart())
         base = _cell_base(spans, table, cell)
         if base is not None:
             return base + _measure(owner, point.getStart())
         if _spans_have_table(spans, table):
-            # Cells could not be mapped: keep the table whole instead of
-            # returning a body-cursor offset measured from a cell point.
-            return entry[2]
-    return _measure(text, point.getStart())
+            raise _offset_mapping_error(table)
+    raise _offset_mapping_error(table)
+
+
+def _offset_mapping_error(table):
+    try:
+        name = table.getName()
+    except Exception:
+        name = "unknown"
+    return InvalidRangeError(
+        "offset_mapping_failed",
+        "Could not map document offsets for table %s. No range was "
+        "returned because its cell position is ambiguous." % name)
+
+
+def _has_unmapped_span(spans):
+    return any(
+        span.get("mapped") is not True
+        or _has_unmapped_span(span.get("nested"))
+        for span in spans or []
+    )
+
+
+def require_mapped_table_spans(table, spans):
+    """Raise rather than use absent or approximate spans for a nonempty table."""
+    try:
+        has_cells = bool(table.getCellNames())
+    except Exception:
+        has_cells = True
+    if has_cells and (not spans or _has_unmapped_span(spans)):
+        raise _offset_mapping_error(table)
 
 
 def _spans_have_table(spans, table):
@@ -495,7 +558,7 @@ def _spans_have_table(spans, table):
 def _cell_base(spans, table, cell):
     """Document offset of *cell*, searching nested tables as needed."""
     for span in spans:
-        if span.get("mapped") is False:
+        if span.get("mapped") is not True:
             continue
         if _same_table(span["table"], table):
             index = _cell_index(spans, cell)
@@ -519,8 +582,11 @@ def position_at(text, layout, offset, at_end=False, allow_cells=True):
     if not layout:
         return text.getStart()
     for i, (el, is_table, s, e, extra) in enumerate(layout):
-        if is_table and s <= offset <= (e or s):
+        table_end = e if e is not None else s
+        table_range_end = table_end + (1 if at_end else 0)
+        if is_table and s <= offset <= table_range_end:
             if allow_cells:
+                require_mapped_table_spans(el, extra)
                 for span in extra or []:
                     if span.get("mapped") is False:
                         continue
@@ -559,6 +625,7 @@ def _point_in_cell(cell, local, at_end, width=2):
             spans = _cell_spans(element, pos, width=width)
             count = sum(s["end"] - s["start"] + 1 for s in spans)
             if pos <= local < pos + count:
+                require_mapped_table_spans(element, spans)
                 target = next(s for s in spans
                               if s["start"] <= local <= s["end"])
                 return _point_in_cell(target["cell"],

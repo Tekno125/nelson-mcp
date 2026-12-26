@@ -26,6 +26,8 @@ class GetDocumentContent(ToolBase):
         "Get document (or selection/range) content. "
         "Result includes document_length. "
         "scope: full, selection, or range (requires start, end). "
+        "Offset-based reads fail with code offset_mapping_failed when a table "
+        "cell cannot be mapped safely; they do not snap to a table edge. "
         "Content is Markdown by default (the Document format setting), or "
         "HTML with format='html'; the result says which. HTML is about a "
         "third larger, so a long document may not fit a single read. "
@@ -297,6 +299,10 @@ class ApplyDocumentContent(ToolBase):
                     result["limit"] = format_support.MAX_SEARCH_REPLACEMENTS
                 return result
             except Exception as exc:
+                from plugin.modules.writer import ops as _writer_ops
+                if isinstance(exc, _writer_ops.InvalidRangeError):
+                    return {"status": "error", "code": exc.code,
+                            "message": str(exc), "retryable": False}
                 return {"status": "error", "message": str(exc)}
 
         # -- full ---------------------------------------------------
@@ -319,6 +325,10 @@ class ApplyDocumentContent(ToolBase):
                     )
                     return {"status": "ok", "message": "Replaced entire document."}
             except Exception as exc:
+                from plugin.modules.writer import ops as _writer_ops
+                if isinstance(exc, _writer_ops.InvalidRangeError):
+                    return {"status": "error", "code": exc.code,
+                            "message": str(exc), "retryable": False}
                 return {"status": "error", "message": str(exc)}
 
         # -- range --------------------------------------------------
@@ -342,10 +352,10 @@ class ApplyDocumentContent(ToolBase):
                 if rng is None:
                     return {
                         "status": "error",
-                        "code": "invalid_range",
+                        "code": "offset_mapping_failed",
                         "message": (
-                            "Invalid range or could not create cursor for "
-                            "(%d, %d)" % (start, end)),
+                            "Could not safely map the requested document "
+                            "range (%d, %d)." % (start, end)),
                         "retryable": False,
                     }
                 if expect is not None and rng.getString() != expect:
@@ -393,6 +403,10 @@ class ApplyDocumentContent(ToolBase):
                     "message": "Inserted content at %s." % target,
                 }
             except Exception as exc:
+                from plugin.modules.writer import ops as _writer_ops
+                if isinstance(exc, _writer_ops.InvalidRangeError):
+                    return {"status": "error", "code": exc.code,
+                            "message": str(exc), "retryable": False}
                 return {"status": "error", "message": str(exc)}
 
         return {"status": "error", "message": "Unknown target: %s" % target}
@@ -413,7 +427,8 @@ class FindText(ToolBase):
         "also carries in_table, table, cell and its cell-relative "
         "cell_start/cell_end. Use with text_apply_range (search= or "
         "target=range), text_get_range(scope='range') or the char-format "
-        "tools using the same offsets."
+        "tools using the same offsets. If a cell match cannot be mapped safely, "
+        "returns offset_mapping_failed rather than a guessed offset."
     )
     parameters = {
         "type": "object",
@@ -449,10 +464,17 @@ class FindText(ToolBase):
         limit = kwargs.get("limit")
         case_sensitive = kwargs.get("case_sensitive", True)
 
-        ranges = format_support.find_text_ranges(
-            ctx.doc, ctx.ctx, search,
-            start=start, limit=limit, case_sensitive=case_sensitive,
-        )
+        try:
+            ranges = format_support.find_text_ranges(
+                ctx.doc, ctx.ctx, search,
+                start=start, limit=limit, case_sensitive=case_sensitive,
+            )
+        except Exception as exc:
+            from plugin.modules.writer import ops as _writer_ops
+            if isinstance(exc, _writer_ops.InvalidRangeError):
+                return {"status": "error", "code": exc.code,
+                        "message": str(exc), "retryable": False}
+            raise
         result = {"status": "ok", "ranges": ranges}
         if any(r.get("in_deletion") for r in ranges):
             result["hint"] = (
@@ -1327,7 +1349,7 @@ def _preserving_search_replace(model, uno_ctx, new_text, search_string,
     """
     if not search_string:
         return 0, False
-    from plugin.modules.writer.ops import get_text_cursor_at_range
+    from plugin.modules.writer import ops as _writer_ops
 
     limit = (format_support.MAX_SEARCH_REPLACEMENTS + 1
              if all_matches else 1)
@@ -1340,12 +1362,13 @@ def _preserving_search_replace(model, uno_ctx, new_text, search_string,
     )
     matches = matches[:format_support.MAX_SEARCH_REPLACEMENTS]
     for match in reversed(matches):
-        target_range = get_text_cursor_at_range(
+        target_range = _writer_ops.get_text_cursor_at_range(
             model, match["start"], match["end"])
         if target_range is None:
-            raise ValueError(
-                "Could not create cursor for match range "
-                "(%d, %d)" % (match["start"], match["end"]))
+            raise _writer_ops.InvalidRangeError(
+                "offset_mapping_failed",
+                "Could not safely map the requested document range "
+                "(%d, %d)." % (match["start"], match["end"]))
         format_support.replace_preserving_format(
             model, target_range, new_text, uno_ctx)
     return len(matches), truncated

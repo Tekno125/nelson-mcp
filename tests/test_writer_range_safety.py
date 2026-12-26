@@ -134,6 +134,7 @@ def test_table_only_search_builds_document_wide_and_cell_offsets():
         "table": table,
         "start": 12,
         "width": 2,
+        "mapped": True,
     }
     layout = [[table, True, 12, 20, [span]]]
 
@@ -234,7 +235,8 @@ def test_find_text_ranges_skips_deleted_before_applying_the_limit():
 def test_table_only_search_skips_deleted_hits():
     table = Table()
     cell = Cell("XX", table)
-    span = {"cell": cell, "table": table, "start": 12, "width": 2}
+    span = {"cell": cell, "table": table, "start": 12, "width": 2,
+            "mapped": True}
     layout = [[table, True, 12, 20, [span]]]
     def inside(_text, _para, k, at_end):
         return ("s" if not at_end else "e") + str(k)
@@ -374,7 +376,7 @@ def test_cursor_at_range_refuses_unmapped_table_spans():
             patch.object(ops, "position_at") as position_at:
         with pytest.raises(ops.InvalidRangeError) as excinfo:
             ops.get_text_cursor_at_range(model, 7, 8)
-    assert excinfo.value.code == "unmapped_table_spans"
+    assert excinfo.value.code == "offset_mapping_failed"
     position_at.assert_not_called()
 
 
@@ -392,8 +394,26 @@ def test_cursor_at_range_refuses_nested_unmapped_table_spans():
             patch.object(ops, "position_at") as position_at:
         with pytest.raises(ops.InvalidRangeError) as excinfo:
             ops.get_text_cursor_at_range(model, 8, 9)
-    assert excinfo.value.code == "unmapped_table_spans"
+    assert excinfo.value.code == "offset_mapping_failed"
     position_at.assert_not_called()
+
+
+def test_range_write_reports_cursor_creation_failure_as_mapping_error():
+    with patch.object(ops, "get_text_cursor_at_range", return_value=None):
+        with pytest.raises(ops.InvalidRangeError) as excinfo:
+            format_support.apply_content_at_range(
+                object(), object(), "replacement", 4, 8)
+    assert excinfo.value.code == "offset_mapping_failed"
+
+
+def test_range_read_reports_cursor_creation_failure_as_mapping_error():
+    with patch.object(ops, "_doc_length", return_value=10), \
+            patch.object(ops, "get_text_cursor_at_range", return_value=None):
+        with pytest.raises(ops.InvalidRangeError) as excinfo:
+            format_support.document_to_content(
+                object(), object(), None, scope="range", range_start=2,
+                range_end=5, fmt="markdown")
+    assert excinfo.value.code == "offset_mapping_failed"
 
 
 def test_document_to_content_range_refuses_out_of_bounds():

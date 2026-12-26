@@ -93,6 +93,10 @@ _COLOR_RE = re.compile(r"#?[0-9A-Fa-f]{6}\Z")
 class CharFormatError(ValueError):
     """Bad arguments, with a message safe to return to the caller."""
 
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
 
 def parse_color(value, label="color"):
     """Validate a ``#RRGGBB`` string and return its integer value."""
@@ -294,7 +298,7 @@ def _range_from_offsets(ctx, start, end):
     try:
         rng = _writer_ops.get_text_cursor_at_range(ctx.doc, start, end)
     except _writer_ops.InvalidRangeError as exc:
-        raise CharFormatError(str(exc))
+        raise CharFormatError(str(exc), code=exc.code)
     if rng is None:
         raise CharFormatError("invalid character range.")
     return [rng]

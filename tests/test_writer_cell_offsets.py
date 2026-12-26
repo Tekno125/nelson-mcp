@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-from plugin.modules.writer import ops
+from plugin.modules.writer import format_support, ops
+from plugin.modules.writer.tools import content
 
 
 class Enum:
@@ -114,6 +115,16 @@ def test_body_offsets_includes_a_trailing_table_without_a_following_paragraph():
     assert layout[0][2:4] == [0, 8]
     assert [(span["start"], span["end"]) for span in layout[0][4]] == [(0, 8)]
     assert all(span["mapped"] for span in layout[0][4])
+
+
+def test_body_slice_translates_document_offsets_across_break_widths():
+    class Body:
+        def createTextCursor(self):
+            return Cursor("\nlonecell\n")
+
+    assert ops._body_slice(Body(), 2, None, 2) == "lonecell\n"
+    assert ops._raw_index_at_offset("Intro\ntext", 7, 2) == 6
+    assert ops._raw_index_at_offset("A\r\nB", 3, 2) == 3
 
 
 def test_document_length_includes_a_table_only_body():
@@ -288,6 +299,109 @@ def test_unmappable_cells_fall_back_and_are_marked():
     assert all(span["mapped"] is False for span in spans)
 
 
+def test_missing_or_unmapped_table_spans_raise_instead_of_guessing():
+    table = Table("Table1", [Cell("A1", ["needle"])])
+    for spans in (
+            None,
+            [{"name": "A1", "cell": table.getCellByName("A1"),
+              "table": table, "start": 0, "end": 6, "mapped": False}]):
+        with pytest.raises(ops.InvalidRangeError) as error:
+            ops.require_mapped_table_spans(table, spans)
+        assert error.value.code == "offset_mapping_failed"
+
+
+def test_parent_table_refuses_unmapped_nested_spans():
+    table = Table("Table1", [Cell("A1", ["outer"])])
+    spans = [{
+        "name": "A1", "cell": table.getCellByName("A1"),
+        "table": table, "start": 0, "end": 5, "mapped": True,
+        "nested": [{
+            "name": "A1", "cell": Cell("A1", ["inner"]),
+            "table": Table("Table2", []), "start": 2, "end": 5,
+            "mapped": None,
+        }],
+    }]
+
+    with pytest.raises(ops.InvalidRangeError) as error:
+        ops.require_mapped_table_spans(table, spans)
+    assert error.value.code == "offset_mapping_failed"
+
+
+def test_body_offset_does_not_report_table_start_for_unmapped_cell():
+    table = Table("Table1", [Cell("A1", ["needle"])])
+    cell = table.getCellByName("A1")
+    owner = object()
+
+    class Point:
+        def getText(self):
+            return owner
+
+        def getStart(self):
+            return "point"
+
+        def getPropertyValue(self, name):
+            return {"TextTable": table, "Cell": cell}[name]
+
+    layout = [[table, True, 10, 20, [{
+        "name": "A1", "cell": cell, "table": table,
+        "start": 10, "end": 15, "mapped": False,
+    }]]]
+    with pytest.raises(ops.InvalidRangeError) as error:
+        ops.body_offset(object(), Point(), layout)
+    assert error.value.code == "offset_mapping_failed"
+
+
+def test_position_at_rejects_an_unmapped_table_span():
+    table = Table("Table1", [Cell("A1", ["needle"])])
+    layout = [[table, True, 10, 20, [{
+        "name": "A1", "cell": table.getCellByName("A1"),
+        "table": table, "start": 10, "end": 15, "mapped": False,
+    }]]]
+    with pytest.raises(ops.InvalidRangeError) as error:
+        ops.position_at(object(), layout, 12)
+    assert error.value.code == "offset_mapping_failed"
+
+
+def test_table_only_search_does_not_hide_mapping_errors():
+    table = Table("Table1", [Cell("A1", ["needle"])])
+    layout = [[table, True, 0, 6, [{
+        "name": "A1", "cell": table.getCellByName("A1"),
+        "table": table, "start": 0, "end": 6, "mapped": False,
+    }]]]
+    model = SimpleNamespace(
+        createSearchDescriptor=SimpleNamespace,
+        getText=lambda: object())
+    with patch.object(ops, "body_offsets", return_value=layout), \
+            patch("plugin.modules.writer.tracked_text.deletions",
+                  return_value=[]), \
+            pytest.raises(ops.InvalidRangeError) as error:
+        format_support.find_text_ranges(model, None, "needle")
+    assert error.value.code == "offset_mapping_failed"
+
+
+def test_text_find_returns_a_structured_mapping_error(monkeypatch):
+    error = ops.InvalidRangeError("offset_mapping_failed", "mapping failed")
+    monkeypatch.setattr(format_support, "find_text_ranges",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(error))
+    result = content.FindText().execute(
+        SimpleNamespace(doc=object(), ctx=object()), search="needle")
+    assert result["status"] == "error"
+    assert result["code"] == "offset_mapping_failed"
+
+
+def test_search_replace_returns_mapping_error_without_editing(monkeypatch):
+    error = ops.InvalidRangeError("offset_mapping_failed", "mapping failed")
+    monkeypatch.setattr(
+        content, "_preserving_search_replace",
+        lambda *args, **kwargs: (_ for _ in ()).throw(error))
+    context = SimpleNamespace(
+        doc=object(), ctx=object(), services=SimpleNamespace(get=lambda _: None))
+    result = content.ApplyDocumentContent().execute(
+        context, target="search", search="needle", content="replacement")
+    assert result["status"] == "error"
+    assert result["code"] == "offset_mapping_failed"
+
+
 def _measure_all(cell):
     return cell.createTextCursor().getString()
 
@@ -320,7 +434,7 @@ def test_same_table_compares_names():
     assert not ops._same_table(left, Table("Table2", []))
 
 
-def test_nested_table_cell_is_mapped_to_the_outer_base():
+def test_nested_table_cell_without_body_mapping_is_not_actionable():
     inner = Table("Inner", [Cell("A1", ["nestedword"])])
 
     class CellWithTable(Cell):
@@ -331,4 +445,7 @@ def test_nested_table_cell_is_mapped_to_the_outer_base():
                                             CellWithTable("B1", [])]), 10)
     nested = [group for group in spans[1]["nested"]]
     assert nested[0][0]["name"] == "A1"
-    assert ops._cell_base(spans, inner, inner.getCellByName("A1")) == 20
+    assert ops._cell_base(spans, inner, inner.getCellByName("A1")) is None
+    with pytest.raises(ops.InvalidRangeError) as error:
+        ops.require_mapped_table_spans(inner, nested[0])
+    assert error.value.code == "offset_mapping_failed"
