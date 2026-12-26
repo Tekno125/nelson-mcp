@@ -14,6 +14,9 @@ from plugin.modules.writer.paragraph_support import strict_int, strict_mm
 
 log = logging.getLogger("nelson.writer")
 
+MAX_TABLE_CELLS = 100_000
+MAX_TABLE_STRUCTURE_COUNT = 1_000
+
 
 class ListTables(ToolBase):
     """List all text tables in the document."""
@@ -169,8 +172,10 @@ class WriteTableCell(ToolBase):
 
         if not table_name or not cell_ref:
             return {"status": "error", "message": "table_name and cell are required."}
-        if value is None or isinstance(value, bool):
-            return _invalid("value is required and must not be null.")
+        try:
+            value_kind, parsed_value = _parse_cell_value(value, "value")
+        except ValueError as e:
+            return _invalid(str(e))
 
         doc = ctx.doc
         tables_sup = doc.getTextTables()
@@ -185,14 +190,10 @@ class WriteTableCell(ToolBase):
                 "message": "Cell '%s' not found in table '%s'." % (cell_ref, table_name),
             }
 
-        try:
-            numeric = float(value)
-        except (ValueError, TypeError):
-            cell_obj.setString(str(value))
+        if value_kind == "text":
+            cell_obj.setString(parsed_value)
         else:
-            if not math.isfinite(numeric):
-                return _invalid("value must be finite, got %r." % (value,))
-            cell_obj.setValue(numeric)
+            cell_obj.setValue(parsed_value)
 
         return {
             "status": "ok",
@@ -211,18 +212,19 @@ class CreateTable(ToolBase):
     description = (
         "Create a new table at a paragraph position. "
         "The table is inserted relative to the target paragraph. "
-        "Provide either a locator string or a paragraph_index."
+        "Provide either a locator string or a paragraph_index. "
+        "The table may contain at most 100,000 cells."
     )
     parameters = {
         "type": "object",
         "properties": {
             "rows": {
                 "type": "integer",
-                "description": "Number of rows.",
+                "description": "Number of rows (combined table limit: 100,000 cells).",
             },
             "cols": {
                 "type": "integer",
-                "description": "Number of columns.",
+                "description": "Number of columns (combined table limit: 100,000 cells).",
             },
             "paragraph_index": {
                 "type": "integer",
@@ -259,6 +261,9 @@ class CreateTable(ToolBase):
             cols = strict_int(cols, "cols", 1)
         except ValueError as e:
             return _invalid(str(e))
+        if rows * cols > MAX_TABLE_CELLS:
+            return _invalid(
+                "rows * cols cannot exceed %d cells." % MAX_TABLE_CELLS)
 
         paragraph_index = kwargs.get("paragraph_index")
         locator = kwargs.get("locator")
@@ -485,8 +490,30 @@ class SetTableProperties(ToolBase):
                 if equal:
                     raise ValueError(
                         "equal_columns and column_widths cannot be combined.")
+                try:
+                    column_count = table.getColumns().getCount()
+                except Exception as e:
+                    return _uno_failed("reading table column count", e)
+                if len(widths) != column_count:
+                    raise ValueError(
+                        "column_widths length (%d) != column count (%d)"
+                        % (len(widths), column_count))
+                try:
+                    total_width = math.fsum(widths)
+                except OverflowError:
+                    raise ValueError("column_widths total must be finite.")
+                if not math.isfinite(total_width):
+                    raise ValueError("column_widths total must be finite.")
             if header_rows is not None:
                 header_rows = strict_int(header_rows, "header_rows", 0)
+                try:
+                    row_count = table.getRows().getCount()
+                except Exception as e:
+                    return _uno_failed("reading table row count", e)
+                if header_rows > row_count:
+                    raise ValueError(
+                        "header_rows cannot exceed the table row count (%d)."
+                        % row_count)
             color_val = _parse_color(bg_color) if bg_color is not None else None
             vertical_value = (
                 vertical_orient(vertical) if vertical is not None else None)
@@ -513,10 +540,6 @@ class SetTableProperties(ToolBase):
         if equal or widths is not None:
             try:
                 cols = table.getColumns().getCount()
-                if widths is not None and len(widths) != cols:
-                    return _invalid(
-                        "column_widths length (%d) != column count (%d)"
-                        % (len(widths), cols))
                 rel_sum = table.getPropertyValue("TableColumnRelativeSum")
                 seps = list(table.getPropertyValue("TableColumnSeparators"))
 
@@ -627,7 +650,10 @@ class TableStructure(ToolBase):
             },
             "count": {
                 "type": "integer",
-                "description": "How many (default: 1).",
+                "description": (
+                    "How many (default: 1; add is limited to 1000 per call "
+                    "and 100,000 cells total)."
+                ),
             },
             "at_index": {
                 "type": "integer",
@@ -677,6 +703,10 @@ class TableStructure(ToolBase):
                 at_index = strict_int(at_index, "at_index", 0)
         except ValueError as e:
             return _invalid(str(e))
+        if action == "add" and count > MAX_TABLE_STRUCTURE_COUNT:
+            return _invalid(
+                "count cannot exceed %d per call."
+                % MAX_TABLE_STRUCTURE_COUNT)
 
         tables_sup = ctx.doc.getTextTables()
         if not tables_sup.hasByName(table_name):
@@ -702,6 +732,25 @@ class TableStructure(ToolBase):
 
         if action == "add" and effective_index is None:
             effective_index = target.getCount()
+
+        try:
+            target_count = target.getCount()
+            if action == "add":
+                other_count = (table.getColumns().getCount()
+                               if axis == "rows"
+                               else table.getRows().getCount())
+                new_target_count = target_count + count
+                cells_after = (new_target_count * other_count)
+                if cells_after > MAX_TABLE_CELLS:
+                    return _invalid(
+                        "adding this structure would exceed %d table cells."
+                        % MAX_TABLE_CELLS)
+        except Exception as e:
+            return _uno_failed("reading table dimensions", e)
+        if action == "delete" and count > target_count - effective_index:
+            return _invalid(
+                "count exceeds the remaining %s at_index."
+                % ("rows" if axis == "rows" else "columns"))
 
         try:
             if action == "add":
@@ -770,11 +819,12 @@ class WriteTableRow(ToolBase):
             return _invalid(str(e))
         if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple)):
             return _invalid("values must be a list of cell values.")
-        # Refuse non-finite numbers before writing any cell, like a
-        # shorter "nan" silently becoming a numeric cell via float().
-        for val in values:
-            if isinstance(val, float) and not math.isfinite(val):
-                return _invalid("values must be finite, got %r." % (val,))
+        try:
+            parsed_values = [
+                _parse_cell_value(value, "values entry") for value in values
+            ]
+        except ValueError as e:
+            return _invalid(str(e))
 
         doc = ctx.doc
         tables_sup = doc.getTextTables()
@@ -790,16 +840,12 @@ class WriteTableRow(ToolBase):
         cells = rows[row_idx]
 
         written = 0
-        for name, val in zip(cells, values):
+        for name, (value_kind, parsed_value) in zip(cells, parsed_values):
             cell_obj = table.getCellByName(name)
-            try:
-                numeric = float(val)
-            except (ValueError, TypeError):
-                cell_obj.setString(str(val))
+            if value_kind == "text":
+                cell_obj.setString(parsed_value)
             else:
-                if not math.isfinite(numeric):
-                    return _invalid("values must be finite, got %r." % (val,))
-                cell_obj.setValue(numeric)
+                cell_obj.setValue(parsed_value)
             written += 1
 
         result = {
@@ -940,6 +986,23 @@ def _parse_color(color_str):
         return int(text[1:], 16)
     raise ValueError(
         "bg_color %r is not a known colour name or #RRGGBB." % color_str)
+
+
+def _parse_cell_value(value, label):
+    """Preserve numeric-string cells while rejecting coercions and bad values."""
+    if value is None or isinstance(value, bool):
+        raise ValueError("%s must be a string or finite number." % label)
+    if not isinstance(value, (str, int, float)):
+        raise ValueError("%s must be a string or finite number." % label)
+    try:
+        numeric = float(value)
+    except (ValueError, TypeError, OverflowError):
+        if isinstance(value, str):
+            return "text", value
+        raise ValueError("%s must be a finite number." % label)
+    if not math.isfinite(numeric):
+        raise ValueError("%s must be a finite number." % label)
+    return "number", numeric
 
 
 def _invalid(message):

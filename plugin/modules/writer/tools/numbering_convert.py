@@ -7,7 +7,7 @@ from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     NUMBERING_START_MAX, TARGET_PARAMETERS, available_numbering_styles,
     get_paragraph, is_paragraph, read_numbering, resolve_numbering_style,
-    strict_int, target_indices)
+    strict_bool, strict_int, target_indices)
 
 DEFAULT_PATTERN = r"^[0-9]+\.\s+"
 DEFAULT_STYLE = "Numbering 123"
@@ -147,7 +147,11 @@ class TextNumberingConvert(ToolBase):
                 start = strict_int(start, "start", 0, NUMBERING_START_MAX)
         except ValueError as e:
             return self._error(str(e))
-        continue_previous = bool(kwargs.get("continue_previous", False))
+        try:
+            continue_previous = strict_bool(
+                kwargs.get("continue_previous", False), "continue_previous")
+        except ValueError as e:
+            return self._error(str(e))
         if start is not None and continue_previous:
             return self._error("start cannot be combined with "
                                "continue_previous.")

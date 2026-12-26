@@ -14,9 +14,9 @@ sudah diperbaiki dan kini menjadi regression test; `pytest` saat ini
   `text_numbering` menolak `start` + `continue_previous`; locator ke objek
   bukan paragraf kini menghasilkan error bersih (juga di `text_paragraph`);
   `line_spacing_change()` menolak nilai negatif; pembulatan dibuat 1 desimal.
-- **Masih terbuka:** jebakan cache `batch_execute` (sudah didokumentasikan di
-  `AGENTS.md`) dan fallback garis dalam di LibreOffice lama (tidak bisa diuji
-  dengan LibreOffice terpasang).
+- **Masih terbuka:** fallback garis dalam di LibreOffice lama (tidak bisa diuji
+  dengan LibreOffice terpasang). Jebakan cache batch ditutup kemudian;
+  verifikasi terbaru dicatat di `audit-2026-12-22.md`.
 
 ## Putaran review kedua (28 Nov 2026)
 
@@ -138,9 +138,9 @@ Penanda `xfail(strict=True)` sudah dihapus dari ketiga test tersebut.
   lama, karena sel tidak punya properti `HorizontalBorder`. LibreOffice yang
   terpasang sekarang mendukung `TableBorder2`, jadi fallback tidak pernah
   dipakai.
-- Jebakan cache: `nav_*` di dalam satu `batch_execute` melihat paragraph range
-  sebelum batch. Sudah diamati dalam uji sebelumnya dan dicatat di
-  `AGENTS.md`, tapi belum dibuat test otomatis.
+- Jebakan cache: `nav_*` setelah insert/delete dalam satu `batch_execute`
+  kini diverifikasi oleh smoke `batch cache between steps`, termasuk alias
+  outline; hasil diuji terhadap layout dokumen live.
 
 Pembulatan `0,49 mm` / `1,99 mm` sudah diperbaiki dengan pembulatan 1 desimal.
 

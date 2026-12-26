@@ -214,6 +214,14 @@ def test_locator_and_continue_previous():
     assert doc.paragraphs[1].values["ParaIsNumberingRestart"] is False
 
 
+def test_convert_continue_previous_requires_boolean():
+    for value in ("false", 0, 1, None):
+        doc = FakeDoc(make_paragraphs())
+        result = call(doc, paragraph_index=0, continue_previous=value)
+        assert result["status"] == "error", value
+        assert result["retryable"] is False
+
+
 def test_invalid_arguments_are_refused_before_any_edit():
     doc = FakeDoc(make_paragraphs())
     cases = [

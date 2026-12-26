@@ -71,7 +71,9 @@ merge the two.
 `table_structure` also accepts `position: above|below|before|after` (add only)
 with `at_index` or a `cell` name; `group_cell_names` resolves cell targets so
 merged/split cells do not shift the index. Without `position`, old `at_index`
-behaviour is unchanged.
+behaviour is unchanged. `table_create` and added structure are capped at
+100,000 total cells; one structure-add call is also capped at 1,000 rows or
+columns. These are resource limits, reported in tool descriptions.
 `tools/table_cells.py` adds `table_cells` (merge/split via
 `XTextTableCursor.mergeRange()`/`splitRange()`): target with `cells` **or**
 `range`, strict rectangular validation (dotted names from earlier split/merge
@@ -150,6 +152,10 @@ replace-all snapshots up to 200 original matches and applies them in reverse
 offset order, so inserted text is not searched again; matches wholly inside a
 tracked deletion are left out (and do not consume the 200 slots). When there
 are more than 200 live matches, the response reports `truncated` and the limit.
+Deletion detection checks both the UNO range and the deleted redline text:
+LibreOffice can report overlapping ranges for an inserted replacement and its
+deleted source. If the source text cannot be read, replace-all skips that
+ambiguous match rather than editing it.
 With Track Changes on, range replacement explicitly records deletion then
 insertion. `replace_preserving_format` goes char-by-char only for
 single-line ranges: a range containing a paragraph/cell break (`\r` in the
@@ -167,7 +173,7 @@ checks: `replace-all snapshot`, `replace-all skips deletions`,
 Tests: `tests/test_numbering_tools.py`, `tests/test_table_border_tools.py`,
 `tests/test_tab_stops_tools.py`, `tests/test_numbering_position_tools.py`,
 `tests/test_numbering_convert_tools.py`, `tests/test_paragraph_cell_tools.py`,
-`tests/test_writer_range_safety.py`,
+`tests/test_writer_range_safety.py`, `tests/test_tracked_text.py`,
 `tests/test_table_get_tools.py`, `tests/test_table_structure_tools.py`,
 `tests/test_table_cells_tools.py`, `tests/test_table_size_tools.py`,
 `tests/test_fork_bug_probes.py` (regressions for confirmed fork bugs),
@@ -575,6 +581,9 @@ that actually shipped (#11 mutation classification and aliases, #19 save-as,
 live document through the UNO socket rather than the tool's own answer.
 `scripts/release.sh` runs it as a hard gate. Add a check there whenever you fix
 something a unit test cannot see — that is the whole point of it.
+The smoke harness selects an available Python that can import `uno` for its
+independent oracle (including `/usr/bin/python3` when the launch interpreter
+does not include pyuno).
 
 **Do not trust a tool's own response as proof.** Asking Nelson whether Nelson
 worked is circular: if the bug is in how it reports state, the check cannot see

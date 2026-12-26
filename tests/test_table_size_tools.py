@@ -53,6 +53,7 @@ class Table:
         self.rows = Rows(heights)
         self.separators = separators
         self.relative_sum = 10000 if separators is not None else None
+        self.width = 17000
         self.cursors = []
 
     def getCellNames(self):
@@ -70,6 +71,8 @@ class Table:
             if self.separators is None:
                 raise KeyError(name)
             return ()
+        if name == "Width":
+            return self.width
         raise KeyError(name)
 
     def createCursorByCellName(self, name):
@@ -117,6 +120,7 @@ class Dispatcher:
             raise self.error
         if self.grow and self.table is not None:
             self.table.rows.rows[-1].values["Height"] = 3000
+            self.table.width += 100
         return type("Event", (), {"State": 1})()
 
 
@@ -204,8 +208,21 @@ def test_geometry_reads_heights_and_separators():
     assert geometry["auto_height"] == [False, True]
     assert geometry["column_separators"] == [2000, 4000]
     assert geometry["column_relative_sum"] == 10000
+    assert geometry["table_width_mm"] == 170
     irregular = Table(separators=None)
-    assert ts.geometry(irregular)["column_separators"] == []
+    assert ts.geometry(irregular)["column_separators"] is None
+
+
+def test_geometry_change_distinguishes_no_change_from_unmeasurable():
+    before = {
+        "row_heights_mm": [10.0], "auto_height": [False],
+        "table_width_mm": 170, "column_separators": None,
+    }
+    after = dict(before)
+    assert ts._geometry_change(before, after, "distribute_rows") is False
+    assert ts._geometry_change(before, after, "distribute_columns") is None
+    after["table_width_mm"] = 171
+    assert ts._geometry_change(before, after, "distribute_columns") is True
 
 
 def test_invalid_action_and_missing_table():

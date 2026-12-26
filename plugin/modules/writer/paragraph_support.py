@@ -101,6 +101,13 @@ def strict_int(value, label, minimum=None, maximum=None):
     return value
 
 
+def strict_bool(value, label):
+    """A boolean argument, or ValueError naming the field."""
+    if not isinstance(value, bool):
+        raise ValueError("%s must be a boolean." % label)
+    return value
+
+
 def strict_mm(value, label):
     """A finite millimetre value as float, or ValueError naming the field."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):

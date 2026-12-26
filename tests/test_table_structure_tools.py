@@ -136,6 +136,7 @@ def test_delete_can_use_a_cell_and_position_is_refused():
 def test_count_and_at_index_are_strict_integers():
     for kwargs in ({"count": 0}, {"count": -1}, {"count": True},
                    {"count": 1.5}, {"count": "2"},
+                   {"count": t.MAX_TABLE_STRUCTURE_COUNT + 1},
                    {"at_index": -1, "position": "below"},
                    {"at_index": True}):
         table = Table()
@@ -144,6 +145,22 @@ def test_count_and_at_index_are_strict_integers():
         assert result["code"] == "invalid_params", kwargs
         assert result["retryable"] is False
         assert table.rows.calls == [] and table.columns.calls == []
+
+
+def test_add_cannot_exceed_total_table_cell_limit():
+    table = Table(rows=1, cols=t.MAX_TABLE_CELLS)
+    result = run(table, action="add", axis="rows")
+    assert result["status"] == "error"
+    assert result["code"] == "invalid_params"
+    assert table.rows.calls == []
+
+
+def test_delete_count_cannot_extend_past_table_end():
+    table = Table()
+    result = run(table, action="delete", axis="rows", at_index=1, count=2)
+    assert result["status"] == "error"
+    assert result["code"] == "invalid_params"
+    assert table.rows.calls == []
 
 
 def test_cell_names_are_case_insensitive():

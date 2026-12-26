@@ -57,6 +57,10 @@ class Table:
     def getColumns(self):
         return SimpleNamespace(getCount=lambda: 2)
 
+    def getRows(self):
+        row_count = max((int(name[1:]) for name in self.names), default=0)
+        return SimpleNamespace(getCount=lambda: row_count)
+
     def getPropertySetInfo(self):
         return Info(self.props)
 
@@ -244,10 +248,13 @@ def test_table_set_invalid_values_refused_without_applying():
                    {"column_widths": [0, 0]},
                    {"column_widths": [-1, 2]},
                    {"column_widths": [1]},
+                   {"width_mm": 120, "column_widths": [1]},
+                   {"column_widths": [1e308, 1e308]},
                    {"column_widths": "12"},
                    {"equal_columns": True, "column_widths": [1, 1]},
                    {"header_rows": -1},
                    {"header_rows": True},
+                   {"header_rows": 3},
                    {"alignment": "middle"},
                    {"vertical": "middle"}):
         result, table = _set_table(**kwargs)
@@ -268,7 +275,7 @@ def test_table_create_refuses_non_integer_dimensions():
     ctx = SimpleNamespace(doc=object())
     for kwargs in ({"rows": "3", "cols": 2}, {"rows": True, "cols": 2},
                    {"rows": 1.9, "cols": 2}, {"rows": 0, "cols": 2},
-                   {"rows": 2, "cols": -1}):
+                   {"rows": 2, "cols": -1}, {"rows": 1001, "cols": 100}):
         result = t.CreateTable().execute(ctx, **kwargs)
         assert result["status"] == "error", kwargs
         assert result["code"] == "invalid_params", kwargs
@@ -304,3 +311,26 @@ def test_table_write_row_refuses_bad_types_without_writing():
         Ctx(table), table_name="Table1", row=0, values=["x", "2"])
     assert result["status"] == "ok"
     assert result["cells_written"] == 2
+
+
+def test_table_write_row_prevalidates_every_value_before_mutating():
+    cells = {n: Cell(text="old") for n in ("A1", "B1", "A2", "B2")}
+    table = Table(cells, cells)
+    for values in (["new", "nan"], ["new", None], ["new", True],
+                   ["new", {"value": "bad"}], ["new", 10 ** 400]):
+        result = t.WriteTableRow().execute(
+            Ctx(table), table_name="Table1", row=0, values=values)
+        assert result["status"] == "error", values
+        assert result["code"] == "invalid_params", values
+        assert cells["A1"].props.get("text") == "old"
+        assert cells["B1"].props.get("text") == "old"
+
+
+def test_table_write_row_preserves_text_and_numeric_string_behavior():
+    cells = {n: Cell(text="old") for n in ("A1", "B1", "A2", "B2")}
+    result = t.WriteTableRow().execute(
+        Ctx(Table(cells, cells)), table_name="Table1", row=0,
+        values=["memo", "2.5"])
+    assert result["status"] == "ok"
+    assert cells["A1"].props["text"] == "memo"
+    assert cells["B1"].props["value"] == 2.5

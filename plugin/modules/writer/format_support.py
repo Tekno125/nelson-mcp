@@ -582,9 +582,9 @@ def find_text_ranges(model, ctx, search, start=0, limit=None,
         matches = []
         found = model.findNext(cursor, sd)
         while found:
-            in_deletion = bool(deleted and tracked_text.in_deletion(
-                found, deleted))
-            if not (skip_deleted and in_deletion):
+            in_deletion = (tracked_text.in_deletion(found, deleted)
+                           if deleted else False)
+            if not (skip_deleted and in_deletion is not False):
                 m_start = ops.body_offset(text, found.getStart(), layout)
                 matched_text = found.getString()
                 m_end = m_start + len(matched_text)
@@ -676,9 +676,9 @@ def _find_table_only_ranges(layout, search, start, limit, case_sensitive,
                         "cell_start": cell_start,
                         "cell_end": cell_start + len(hit.group()),
                     })
-                in_deletion = bool(deleted and tracked_text.in_deletion(
-                    cursor, deleted))
-                if skip_deleted and in_deletion:
+                in_deletion = (tracked_text.in_deletion(cursor, deleted)
+                               if deleted else False)
+                if skip_deleted and in_deletion is not False:
                     continue
                 if in_deletion:
                     match["in_deletion"] = True

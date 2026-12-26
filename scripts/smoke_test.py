@@ -102,6 +102,7 @@ class Harness:
         self.extra_config = ""
         self.vcl = os.environ.get("VCL") or "gtk3"
         self.wbox_config = None
+        self._uno_python_path = None
         self.profile = tempfile.mkdtemp(prefix="nelson-smoke-")
         self.workdir = tempfile.mkdtemp(prefix="nelson-smoke-docs-")
         self.log_path = os.path.join(self.profile, "nelson.log")
@@ -120,12 +121,38 @@ class Harness:
         return "file://%s" % self.profile
 
     def _uno_python(self):
-        """LO's own Python has pyuno on Windows; the system one often has not."""
+        """Choose an interpreter that can import pyuno when one is available."""
+        if self._uno_python_path:
+            return self._uno_python_path
+
+        candidates = []
         chosen = os.environ.get("SOFFICE")
         if chosen:
-            cand = os.path.join(os.path.dirname(chosen), "python.exe")
-            if os.path.exists(cand):
-                return cand
+            program_dir = os.path.dirname(chosen)
+            candidates.extend([
+                os.path.join(program_dir, "python.exe"),
+                os.path.join(program_dir, "python"),
+            ])
+        candidates.append(sys.executable)
+        candidates.extend([
+            shutil.which("python3"),
+            "/usr/bin/python3",
+        ])
+
+        seen = set()
+        for candidate in candidates:
+            if not candidate or candidate in seen or not os.path.isfile(candidate):
+                continue
+            seen.add(candidate)
+            try:
+                result = subprocess.run(
+                    [candidate, "-c", "import uno"],
+                    capture_output=True, timeout=10)
+            except Exception:
+                continue
+            if result.returncode == 0:
+                self._uno_python_path = candidate
+                return candidate
         return sys.executable
 
     def oxt(self):
@@ -2189,7 +2216,41 @@ def check_batch_cache_between_steps(h):
             and text.index("INSERTED") < text.index("HACKED")
             < text.index("INTRO") and "after" not in text):
         raise Fail("second step edited through the pre-batch cache: %r" % text)
-    return "later steps see the current layout; the right paragraph changed"
+
+    h.reset()
+    h.call("doc_create", doc_type="writer")
+    h.call("text_apply_range", target="full", format="html", content=(
+        "<h1>Cache heading</h1><p>Body</p>"))
+    primed = h.call("nav_outline")
+    if (primed.get("status") != "ok" or not primed.get("outline")
+            or primed["outline"][0].get("para_index") != 0):
+        raise Fail("could not prime heading cache: %s" % primed)
+    inserted = h.call("batch_execute", operations=[
+        {"tool": "text_insert",
+         "args": {"paragraph_index": 0, "position": "before",
+                  "text": "Inserted before heading",
+                  "style": "Text Body"}},
+        {"tool": "get_document_outline"},
+    ])
+    if inserted.get("status") != "ok":
+        raise Fail("insert + nav batch failed: %s" % inserted)
+    outline = inserted["results"][1]["result"].get("outline", [])
+    if not outline or outline[0].get("para_index") != 1:
+        raise Fail("nav_outline read stale paragraph indexes after insert: %s"
+                   % outline)
+
+    deleted = h.call("batch_execute", operations=[
+        {"tool": "text_delete", "args": {"paragraph_index": 0}},
+        {"tool": "nav_outline"},
+    ])
+    if deleted.get("status") != "ok":
+        raise Fail("delete + nav batch failed: %s" % deleted)
+    outline = deleted["results"][1]["result"].get("outline", [])
+    if not outline or outline[0].get("para_index") != 0:
+        raise Fail("nav_outline read stale paragraph indexes after delete: %s"
+                   % outline)
+    return ("later mutation steps and nav aliases see current paragraph "
+            "indexes after inserts and deletes")
 
 
 def check_replace_all_snapshot(h):
@@ -3549,7 +3610,20 @@ def check_table_size(h):
             "for i in range(r.getCount())],"
             "'seps':[s.Position for s in t.getPropertyValue("
             "'TableColumnSeparators')],"
+            "'width':t.getPropertyValue('Width'),"
             "'rel':t.getPropertyValue('TableColumnRelativeSum')}))\n")
+
+    def check_changed(result, before, after, columns=False):
+        if columns:
+            observed = (before["seps"] != after["seps"]
+                        or before["width"] != after["width"])
+        else:
+            observed = (before["heights"] != after["heights"]
+                        or before["auto"] != after["auto"])
+        if result.get("changed") is not observed:
+            raise Fail("%s changed=%r but UNO geometry says %r"
+                       % (result.get("action"), result.get("changed"),
+                          observed))
 
     def set_heights(values):
         body = prefix + "r=t.getRows()\n"
@@ -3576,6 +3650,7 @@ def check_table_size(h):
         after = snapshot()
         if after is None:
             return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+        check_changed(result, before, after)
         if action == "distribute_rows":
             if max(after["heights"]) - min(after["heights"]) > 20:
                 raise Fail("distribute_rows left uneven UNO heights: %s"
@@ -3600,6 +3675,7 @@ def check_table_size(h):
     uneven = snapshot()
     if uneven is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    check_changed(applied, start, uneven, columns=True)
     if uneven["seps"] == start["seps"]:
         raise Fail("optimal_column_width changed no separator: %s"
                    % uneven["seps"])
@@ -3611,6 +3687,7 @@ def check_table_size(h):
     even = snapshot()
     if even is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    check_changed(applied, uneven, even, columns=True)
     expected = [round(even["rel"] * (i + 1) / 3)
                 for i in range(len(even["seps"]))]
     if any(abs(got - want) > 20
@@ -3625,6 +3702,7 @@ def check_table_size(h):
     minimal = snapshot()
     if minimal is None:
         return "SKIPPED — out-of-band UNO failed: %s" % h.uno_last_error
+    check_changed(applied, even, minimal, columns=True)
     if minimal["seps"] == even["seps"]:
         raise Fail("minimal_column_width changed no separator: %s"
                    % minimal["seps"])

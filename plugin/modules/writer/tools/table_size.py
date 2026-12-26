@@ -82,7 +82,7 @@ def geometry(table):
         row = rows.getByIndex(index)
         heights.append(round(int(row.getPropertyValue("Height")) / 100.0, 2))
         auto.append(bool(row.getPropertyValue("IsAutoHeight")))
-    separators = []
+    separators = None
     relative_sum = None
     try:
         relative_sum = int(table.getPropertyValue("TableColumnRelativeSum"))
@@ -90,14 +90,44 @@ def geometry(table):
                       for sep in table.getPropertyValue("TableColumnSeparators")]
     except Exception:
         # Irregular tables do not expose table-level separators; the row-level
-        # ones are not comparable across rows, so leave the list empty.
-        pass
+        # ones are not comparable across rows, so mark them unavailable.
+        separators = None
+    try:
+        table_width = int(table.getPropertyValue("Width"))
+    except Exception:
+        table_width = None
     return {
         "row_heights_mm": heights,
         "auto_height": auto,
+        "table_width_mm": (
+            round(table_width / 100.0, 2) if table_width is not None else None),
         "column_relative_sum": relative_sum,
         "column_separators": separators,
     }
+
+
+def _geometry_change(before, after, action):
+    """Return a measured change, or None when relevant geometry is unavailable."""
+    if action in ("minimal_row_height", "optimal_row_height",
+                  "distribute_rows"):
+        fields = ("row_heights_mm", "auto_height")
+        if any(before.get(field) is None or after.get(field) is None
+               for field in fields):
+            return None
+        return any(before[field] != after[field] for field in fields)
+
+    # A width change proves a change, but unchanged table width alone cannot
+    # prove that individual columns stayed the same. Separators are required
+    # to report an unchanged column layout.
+    if (before.get("table_width_mm") is not None
+            and after.get("table_width_mm") is not None
+            and before["table_width_mm"] != after["table_width_mm"]):
+        return True
+    old_separators = before.get("column_separators")
+    new_separators = after.get("column_separators")
+    if old_separators is None or new_separators is None:
+        return None
+    return old_separators != new_separators
 
 
 def select_all_cells(table, controller):
@@ -124,7 +154,8 @@ class TableSize(ToolBase):
         "minimal_row_height, minimal_column_width, optimal_row_height, "
         "optimal_column_width, distribute_rows or distribute_columns. "
         "The whole table is selected internally; the previous selection is "
-        "restored afterwards."
+        "restored afterwards. changed is null when UNO does not expose enough "
+        "geometry to verify whether the layout changed."
     )
     parameters = {
         "type": "object",
@@ -206,7 +237,7 @@ class TableSize(ToolBase):
             "dispatch_state": dispatch_state,
             "geometry_before": before,
             "geometry_after": after,
-            "changed": before != after,
+            "changed": _geometry_change(before, after, action),
         }
 
 

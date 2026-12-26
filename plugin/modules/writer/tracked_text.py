@@ -155,7 +155,7 @@ def reader(doc, services=None):
 
 
 def deletions(doc):
-    """(start, end) text ranges of the tracked deletions in *doc*."""
+    """(start, end, text) ranges of the tracked deletions in *doc*."""
     found = []
     try:
         enum = doc.getRedlines().createEnumeration()
@@ -167,20 +167,37 @@ def deletions(doc):
             start, end = (_prop(redline, "RedlineStart"),
                           _prop(redline, "RedlineEnd"))
             if start is not None and end is not None:
-                found.append((start, end))
+                value = None
+                try:
+                    cursor = start.getText().createTextCursorByRange(start)
+                    cursor.gotoRange(end, True)
+                    value = cursor.getString()
+                except Exception:
+                    value = None
+                found.append((start, end, value))
     return found
 
 
 def in_deletion(found, deleted):
-    """True when the text range *found* lies inside a tracked deletion."""
+    """Classify a match against deletion ranges, or return None if unknown."""
+    found_text = found.getString()
+    if not found_text:
+        return False
     text = found.getText()
-    for start, end in deleted:
+    for start, end, deleted_text in deleted:
         try:
-            if text.compareRegionStarts(start, found.getStart()) >= 0 \
-                    and text.compareRegionEnds(found.getEnd(), end) >= 0:
-                return True
+            inside = (
+                text.compareRegionStarts(start, found.getStart()) <= 0
+                and text.compareRegionEnds(found.getEnd(), end) <= 0
+            )
         except Exception:
             continue                # another text (table, frame): skip
+        if not inside:
+            continue
+        if deleted_text is None:
+            return None
+        if found_text in deleted_text:
+            return True
     return False
 
 

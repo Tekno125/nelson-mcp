@@ -12,6 +12,7 @@ HTTP access token and allowed origins.
 from types import SimpleNamespace
 
 from plugin.framework import http_server
+from plugin.framework.http_routes import HttpRouteRegistry
 from plugin.modules.debug import DebugModule
 from plugin.modules.http import HttpModule
 from plugin.modules.tunnel import TunnelModule
@@ -111,6 +112,18 @@ def test_debug_batch_toggles_routes():
     module._on_config_changed(
         changes=[{"key": "debug.enable_api", "value": True}])
     assert events == ["register"]
+
+
+def test_debug_api_is_not_registered_by_default():
+    routes = HttpRouteRegistry()
+    module = DebugModule()
+    module.initialize(SimpleNamespace(
+        config=SimpleNamespace(proxy_for=lambda _name: Cfg(enable_api=False)),
+        http_routes=routes,
+        events=SimpleNamespace(subscribe=lambda *_args, **_kwargs: None),
+    ))
+    assert routes.match("GET", "/api/debug") is None
+    assert routes.match("POST", "/api/debug") is None
 
 
 def test_tunnel_batch_restarts_once():

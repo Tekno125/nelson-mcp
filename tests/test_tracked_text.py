@@ -174,3 +174,44 @@ def test_equations_in_a_paragraph_are_named_in_order():
                  text(" and "), _FramePortion(_MathObject("Object2", "b")))
     assert eq.in_paragraph(para) == ["Object1", "Object2"]
     assert eq.in_paragraph(_Para(text("plain"))) == []
+
+
+class _RangeText:
+    def compareRegionStarts(self, _left, _right):
+        return -1
+
+    def compareRegionEnds(self, _left, _right):
+        return -1
+
+
+class _SearchRange:
+    def __init__(self, value):
+        self.value = value
+        self.text = _RangeText()
+
+    def getString(self):
+        return self.value
+
+    def getText(self):
+        return self.text
+
+    def getStart(self):
+        return object()
+
+    def getEnd(self):
+        return object()
+
+
+@pytest.mark.parametrize("match, deleted, expected", [
+    ("X", "X", True),
+    ("Y-long", "X", False),
+])
+def test_in_deletion_checks_redline_text_as_well_as_range(
+        match, deleted, expected):
+    found = _SearchRange(match)
+    assert tt.in_deletion(found, [(object(), object(), deleted)]) is expected
+
+
+def test_in_deletion_reports_unknown_when_redline_text_is_unavailable():
+    found = _SearchRange("X")
+    assert tt.in_deletion(found, [(object(), object(), None)]) is None

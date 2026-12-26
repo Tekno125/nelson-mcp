@@ -5,7 +5,7 @@ from plugin.framework.tool_base import ToolBase
 from plugin.modules.writer.paragraph_support import (
     NUMBERING_START_MAX, TARGET_PARAMETERS, available_numbering_styles,
     get_paragraph, is_paragraph, read_numbering, resolve_numbering_style,
-    strict_int, target_indices)
+    strict_bool, strict_int, target_indices)
 
 
 class TextNumbering(ToolBase):
@@ -89,7 +89,12 @@ class TextNumbering(ToolBase):
         except ValueError as e:
             return {"status": "error", "retryable": False,
                     "message": str(e)}
-        continue_previous = bool(kwargs.get("continue_previous", False))
+        try:
+            continue_previous = strict_bool(
+                kwargs.get("continue_previous", False), "continue_previous")
+        except ValueError as e:
+            return {"status": "error", "retryable": False,
+                    "message": str(e)}
         if start is not None and continue_previous:
             return {"status": "error", "retryable": False,
                     "message": "start cannot be combined with "

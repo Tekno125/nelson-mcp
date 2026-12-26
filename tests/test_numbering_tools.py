@@ -125,6 +125,16 @@ def test_numbering_start_bounds_are_the_probed_uno_range():
         assert result["retryable"] is False
 
 
+def test_numbering_continue_previous_requires_boolean():
+    ctx = SimpleNamespace(doc=FakeDoc(["Numbering 123"]), services=FakeServices())
+    for value in ("false", 0, 1, None):
+        result = n.TextNumbering().execute(
+            ctx, action="apply", paragraph_index=0,
+            continue_previous=value)
+        assert result["status"] == "error", value
+        assert result["retryable"] is False
+
+
 def test_millimetre_conversion():
     assert s.mm_to_hmm(4.25) == 425
     assert s.mm_to_hmm(-1.5) == -150
